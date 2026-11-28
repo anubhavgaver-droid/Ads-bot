@@ -21,87 +21,106 @@
   button{width:100%;border:0;border-radius:16px;padding:16px;font-size:16px;font-weight:600;color:#fff;margin-bottom:12px;cursor:pointer;transition:.15s}
   button:active{transform:scale(.97)} button:disabled{opacity:.5}
   #ad{background:linear-gradient(135deg,#ff7675,#fd79a8)} #daily{background:var(--card);border:1px solid #2d3270}
+  #vbtn{background:linear-gradient(135deg,var(--acc),var(--acc2));margin-top:22px}
   .how{background:var(--card);border-radius:16px;padding:14px;font-size:13px;color:var(--mut);line-height:1.6}
   .how b{color:var(--txt)}
+  #vbox{display:none;text-align:center;padding-top:12vh}
+  #vbox .ic{font-size:64px;margin-bottom:14px} #vbox h2{font-size:22px;margin-bottom:10px}
+  #vbox p{color:var(--mut);font-size:14px;line-height:1.6}
   #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(100px);background:#222648;padding:12px 20px;border-radius:14px;font-size:14px;transition:.3s;max-width:90%;text-align:center}
   #toast.show{transform:translateX(-50%) translateY(0)}
 </style>
 </head>
 <body>
-<p class="hi">Hello, <b id="name">...</b> 👋</p>
-<div class="bal"><small>YOUR BALANCE</small><h1>🪙 <span id="coins">0</span></h1></div>
-<div class="grid">
-  <div class="stat"><span>Ads watched</span><b id="watched">0</b></div>
-  <div class="stat"><span>Reward / ad</span><b id="reward">0</b></div>
+
+<!-- ===== FILE VERIFY SCREEN (opened from file link) ===== -->
+<div id="vbox">
+  <div class="ic">🔒</div>
+  <h2>Verification Required</h2>
+  <p id="vmsg">Tap the button below, complete the short ad and you will<br>receive your file in the bot chat.</p>
+  <button id="vbtn">✅ Click to Verify</button>
 </div>
-<button id="ad">▶️ Watch Ad &amp; Earn</button>
-<button id="daily">🎁 Claim Daily Bonus</button>
-<div class="how"><b>How it works</b><br>1. Tap “Watch Ad” and view a short ad.<br>2. Coins are added to your balance instantly.<br>3. Come back every day for the daily bonus.</div>
+
+<!-- ===== REWARDS SCREEN (normal app open) ===== -->
+<div id="main">
+  <p class="hi">Hello, <b id="name">...</b> 👋</p>
+  <div class="bal"><small>YOUR BALANCE</small><h1>🪙 <span id="coins">0</span></h1></div>
+  <div class="grid">
+    <div class="stat"><span>Ads watched</span><b id="watched">0</b></div>
+    <div class="stat"><span>Reward / ad</span><b id="reward">0</b></div>
+  </div>
+  <button id="ad">▶️ Watch Ad &amp; Earn</button>
+  <button id="daily">🎁 Claim Daily Bonus</button>
+  <div class="how"><b>How it works</b><br>1. Tap “Watch Ad” and view a short ad.<br>2. Coins are added to your balance instantly.<br>3. Come back every day for the daily bonus.</div>
+</div>
 <div id="toast"></div>
 
 <script>
 const tg = window.Telegram.WebApp; tg.ready(); tg.expand();
 const ZONE = "{{ZONE_ID}}", INAPP = {{INAPP}};
+const VCODE = new URLSearchParams(location.search).get("verify");
 const $ = id => document.getElementById(id);
 const initData = tg.initData || "";
 
 function toast(t){ const el=$("toast"); el.textContent=t; el.classList.add("show"); setTimeout(()=>el.classList.remove("show"),2600); }
 function render(d){ $("name").textContent=d.name; $("coins").textContent=d.coins; $("watched").textContent=d.ads_watched; $("reward").textContent="+"+d.reward; }
+function adFn(){ return window["show_"+ZONE]; }
 
-async function api(path){
+async function api(path, extra){
   try{
-    const r = await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({initData})});
+    const r = await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({initData}, extra||{}))});
     if(!r.ok) throw new Error(r.status); return await r.json();
   }catch(e){ return {ok:false,error:"Open this app from Telegram."}; }
 }
 
-function adFn(){ return window["show_"+ZONE]; }
-
-$("ad").onclick = async () => {
-  const fn = adFn();
-  if(!ZONE || typeof fn !== "function"){ toast("Ads not configured yet."); return; }
-  $("ad").disabled = true;
-  try{
-    await fn();                               // Monetag Rewarded Interstitial
-    const d = await api("/api/reward");
-    if(d.ok){ render(d); toast("🎉 +"+d.reward+" coins added!"); } else toast(d.error);
-  }catch(e){ toast("No ad available, try again later."); }
-  $("ad").disabled = false;
-};
-
-$("daily").onclick = async () => {
-  const d = await api("/api/daily");
-  if(d.ok){ render(d); toast("🎁 Daily bonus claimed!"); } else toast(d.error);
-};
-
-const VCODE = new URLSearchParams(location.search).get("verify");
 if(VCODE){
-  $("ad").textContent = "▶️ Watch Ad & Unlock File";
+  /* ---------- FILE VERIFY MODE: no coins, no rewards, just the ad ---------- */
+  $("main").style.display = "none";
+  $("vbox").style.display = "block";
+  $("vbtn").onclick = async () => {
+    const fn = adFn();
+    if(!ZONE || typeof fn !== "function"){ toast("Ads not configured yet."); return; }
+    $("vbtn").disabled = true;
+    try{
+      await api("/api/vstart");
+      await fn();                                   // plain ad run
+      const d = await api("/api/verify", {code: VCODE});
+      if(d.ok){
+        $("vmsg").innerHTML = "✅ Verified successfully!<br>Check the bot chat for your file.";
+        $("vbtn").style.display = "none";
+        setTimeout(()=>tg.close(), 1800);
+        return;
+      }
+      toast(d.error);
+    }catch(e){ toast("No ad available, try again."); }
+    $("vbtn").disabled = false;
+  };
+} else {
+  /* ---------- REWARDS MODE (coins / daily bonus) ---------- */
   $("ad").onclick = async () => {
     const fn = adFn();
     if(!ZONE || typeof fn !== "function"){ toast("Ads not configured yet."); return; }
     $("ad").disabled = true;
     try{
-      await api("/api/vstart");
       await fn();
-      const d = await api("/api/verify");
-      if(d.ok){
-        toast("✅ Verified! Opening bot…");
-        setTimeout(()=>{ tg.openTelegramLink("https://t.me/"+d.bot+"?start=f_"+VCODE); tg.close(); }, 800);
-      } else toast(d.error);
-    }catch(e){ toast("No ad available, try again."); }
+      const d = await api("/api/reward");
+      if(d.ok){ render(d); toast("🎉 +"+d.reward+" coins added!"); } else toast(d.error);
+    }catch(e){ toast("No ad available, try again later."); }
     $("ad").disabled = false;
   };
+  $("daily").onclick = async () => {
+    const d = await api("/api/daily");
+    if(d.ok){ render(d); toast("🎁 Daily bonus claimed!"); } else toast(d.error);
+  };
+  (async () => {
+    const d = await api("/api/me");
+    if(d.ok) render(d); else toast(d.error);
+    const fn = adFn();
+    if(INAPP && ZONE && typeof fn === "function"){
+      try{ fn({type:"inApp", inAppSettings:{frequency:2, capping:0.1, interval:30, timeout:5, everyPage:false}}); }catch(e){}
+    }
+  })();
 }
-
-(async () => {
-  const d = await api("/api/me");
-  if(d.ok) render(d); else toast(d.error);
-  const fn = adFn();
-  if(INAPP && ZONE && typeof fn === "function"){
-    try{ fn({type:"inApp", inAppSettings:{frequency:2, capping:0.1, interval:30, timeout:5, everyPage:false}}); }catch(e){}
-  }
-})();
 </script>
 </body>
 </html>
