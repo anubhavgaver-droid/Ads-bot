@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3
+- File verify and Rewards are now fully separate
+- File link opens a clean "Click to Verify" screen (no coins/rewards UI), runs the ad directly
+- After verify: bot PM "Verification successful" with unlock time, then the requested file is sent
+- Admin panel: separate ON/OFF for File Verify and Rewards/Coins
+
 ## v1.2
 - Database moved from SQLite to MongoDB (Atlas) - data now survives Render redeploys
 - Atomic cooldown/daily claims (no double-claim race)

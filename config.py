@@ -1,7 +1,7 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "1.2"
+VERSION = "1.3"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -19,7 +19,8 @@ WEBAPP_URL = os.getenv("WEBAPP_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
 
 # ---------- DEFAULTS (later change from the /admin panel) ----------
 DEFAULTS = {
-    "ads_enabled": "1",        # rewarded ads ON/OFF
+    "verify_enabled": "1",     # file gate: ad verification before sending files
+    "ads_enabled": "1",        # rewards/coins feature ON/OFF
     "inapp_enabled": "1",      # in-app interstitial ON/OFF
     "zone_id": os.getenv("MONETAG_ZONE_ID", ""),   # Monetag dashboard > your Mini App > zone ID
     "sdk_url": "//libtl.com/sdk.js",               # copy exact SDK URL from Monetag dashboard

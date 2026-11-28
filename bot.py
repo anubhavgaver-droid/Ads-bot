@@ -187,9 +187,23 @@ async def api_verify(request):
     now = int(time.time())
     if not row.get("last_start") or now - row["last_start"] < 5:
         return web.json_response({"ok": False, "error": "Ad not completed, try again."})
-    until = now + db.geti("verify_minutes", 30) * 60
+    mins = db.geti("verify_minutes", 30)
+    until = now + mins * 60
     await db.users.update_one({"_id": row["_id"]}, {"$set": {"verified_until": until, "last_start": 0}})
-    return web.json_response({"ok": True, "bot": STATE["bot"]})
+    # tell the user in bot PM + deliver the requested file
+    try:
+        body = await request.json()
+        code = str(body.get("code", ""))
+        bot = STATE["obj"]
+        await bot.send_message(
+            row["_id"],
+            f"✅ <b>Verification successful!</b>\nYou can get files without ads for the next <b>{mins} minutes</b>.")
+        f = await db.files.find_one({"_id": code}) if code else None
+        if f:
+            await send_file(bot, row["_id"], f)
+    except Exception as e:
+        log.warning("verify PM failed: %s", e)
+    return web.json_response({"ok": True})
 
 
 async def health(request):
@@ -240,7 +254,7 @@ async def start(m: Message, command: CommandObject, bot: Bot):
         if not f:
             await m.answer("❌ File not found or removed.")
             return
-        gate_off = db.get("ads_enabled") != "1" or not db.get("zone_id")
+        gate_off = db.get("verify_enabled") != "1" or not db.get("zone_id")
         if gate_off or row.get("verified_until", 0) > time.time():
             await send_file(bot, m.chat.id, f)
             return
@@ -291,7 +305,8 @@ def onoff(k):
 def panel():
     rows = [
         [b("📊 Stats", "a:stats"), b("📢 Broadcast", "a:bc")],
-        [b(f"🎯 Rewarded Ads: {onoff('ads_enabled')}", "t:ads_enabled")],
+        [b(f"🔐 File Verify (Ad): {onoff('verify_enabled')}", "t:verify_enabled")],
+        [b(f"🎮 Rewards / Coins: {onoff('ads_enabled')}", "t:ads_enabled")],
         [b(f"📲 In-App Ads: {onoff('inapp_enabled')}", "t:inapp_enabled")],
         [b("🆔 Zone ID", "s:zone_id"), b("🔗 SDK URL", "s:sdk_url")],
         [b(f"💰 Reward ({db.get('reward')})", "s:reward"),
@@ -486,6 +501,7 @@ async def main():
     dp.include_router(admin_router)
     dp.include_router(user_router)
 
+    STATE["obj"] = bot
     STATE["bot"] = (await bot.me()).username
     await bot.delete_webhook(drop_pending_updates=True)
     if config.WEBAPP_URL:
