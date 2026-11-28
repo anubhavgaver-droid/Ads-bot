@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import secrets
-import sqlite3
 import time
 from urllib.parse import parse_qsl
 
@@ -22,6 +21,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, MenuButtonWebApp, Message,
                            WebAppInfo)
+from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import ReturnDocument
 
 import config
 
@@ -30,33 +31,23 @@ log = logging.getLogger("bot")
 BASE = os.path.dirname(os.path.abspath(__file__))
 
 
-# ======================= DATABASE =======================
+# ======================= DATABASE (MongoDB) =======================
 class DB:
-    def __init__(self, path):
-        self.c = sqlite3.connect(path, check_same_thread=False)
-        self.c.row_factory = sqlite3.Row
-        self.c.executescript("""
-        CREATE TABLE IF NOT EXISTS users(
-            id INTEGER PRIMARY KEY, name TEXT, username TEXT,
-            coins INTEGER DEFAULT 0, ads_watched INTEGER DEFAULT 0,
-            last_ad INTEGER DEFAULT 0, last_daily INTEGER DEFAULT 0,
-            joined INTEGER, banned INTEGER DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
-        CREATE TABLE IF NOT EXISTS files(
-            code TEXT PRIMARY KEY, file_id TEXT, ftype TEXT, caption TEXT, added INTEGER);
-        """)
-        for col in ("verified_until", "last_start"):
-            try:
-                self.c.execute(f"ALTER TABLE users ADD COLUMN {col} INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
+    def __init__(self, uri, name):
+        self.client = AsyncIOMotorClient(uri, serverSelectionTimeoutMS=15000)
+        d = self.client[name]
+        self.users, self.files, self.settings = d.users, d.files, d.settings
+        self.cache = {}  # settings cache -> sync reads are cheap
+
+    async def init(self):
+        await self.client.admin.command("ping")
         for k, v in config.DEFAULTS.items():
-            self.c.execute("INSERT OR IGNORE INTO settings VALUES(?,?)", (k, str(v)))
-        self.c.commit()
+            await self.settings.update_one({"_id": k}, {"$setOnInsert": {"v": str(v)}}, upsert=True)
+        async for s in self.settings.find():
+            self.cache[s["_id"]] = s["v"]
 
     def get(self, k):
-        r = self.c.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
-        return r["value"] if r else ""
+        return self.cache.get(k, "")
 
     def geti(self, k, d=0):
         try:
@@ -64,39 +55,38 @@ class DB:
         except ValueError:
             return d
 
-    def set(self, k, v):
-        self.c.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (k, str(v)))
-        self.c.commit()
+    async def set(self, k, v):
+        await self.settings.update_one({"_id": k}, {"$set": {"v": str(v)}}, upsert=True)
+        self.cache[k] = str(v)
 
-    def user(self, uid):
-        return self.c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-
-    def upsert(self, u):
+    async def upsert(self, u):
         name = (u.get("first_name") or "User")[:64]
-        self.c.execute(
-            "INSERT OR IGNORE INTO users(id,name,username,joined) VALUES(?,?,?,?)",
-            (u["id"], name, u.get("username"), int(time.time())))
-        self.c.execute("UPDATE users SET name=?, username=? WHERE id=?",
-                       (name, u.get("username"), u["id"]))
-        self.c.commit()
-        return self.user(u["id"])
+        return await self.users.find_one_and_update(
+            {"_id": u["id"]},
+            {"$set": {"name": name, "username": u.get("username")},
+             "$setOnInsert": {"coins": 0, "ads_watched": 0, "last_ad": 0, "last_daily": 0,
+                              "joined": int(time.time()), "banned": 0,
+                              "verified_until": 0, "last_start": 0}},
+            upsert=True, return_document=ReturnDocument.AFTER)
 
-    def all_ids(self):
-        return [r["id"] for r in self.c.execute("SELECT id FROM users WHERE banned=0")]
+    async def all_ids(self):
+        return [d["_id"] async for d in self.users.find({"banned": 0}, {"_id": 1})]
 
-    def stats(self):
-        q = lambda s, *a: self.c.execute(s, a).fetchone()[0] or 0
+    async def stats(self):
         day = int(time.time()) - 86400
+        agg = await self.users.aggregate([{"$group": {
+            "_id": None, "ads": {"$sum": "$ads_watched"}, "coins": {"$sum": "$coins"}}}]).to_list(1)
+        a = agg[0] if agg else {}
         return {
-            "users": q("SELECT COUNT(*) FROM users"),
-            "new24": q("SELECT COUNT(*) FROM users WHERE joined>?", day),
-            "ads": q("SELECT SUM(ads_watched) FROM users"),
-            "coins": q("SELECT SUM(coins) FROM users"),
-            "banned": q("SELECT COUNT(*) FROM users WHERE banned=1"),
+            "users": await self.users.count_documents({}),
+            "new24": await self.users.count_documents({"joined": {"$gt": day}}),
+            "banned": await self.users.count_documents({"banned": 1}),
+            "files": await self.files.count_documents({}),
+            "ads": a.get("ads", 0), "coins": a.get("coins", 0),
         }
 
 
-db = DB(config.DB_PATH)
+db = DB(config.MONGO_URI, config.DB_NAME)
 STATE = {"bot": ""}  # bot username, filled at startup
 
 
@@ -126,8 +116,8 @@ async def auth(request):
     u = check_init_data(body.get("initData", ""))
     if not u:
         raise web.HTTPUnauthorized()
-    row = db.upsert(u)
-    if row["banned"]:
+    row = await db.upsert(u)
+    if row.get("banned"):
         raise web.HTTPForbidden()
     return row
 
@@ -161,32 +151,33 @@ async def api_reward(request):
     if db.get("ads_enabled") != "1":
         return web.json_response({"ok": False, "error": "Ads are disabled right now."})
     now, cd = int(time.time()), db.geti("cooldown", 30)
-    left = cd - (now - row["last_ad"])
-    if left > 0:
+    new = await db.users.find_one_and_update(
+        {"_id": row["_id"], "last_ad": {"$lte": now - cd}},
+        {"$inc": {"coins": db.geti("reward", 5), "ads_watched": 1}, "$set": {"last_ad": now}},
+        return_document=ReturnDocument.AFTER)
+    if not new:
+        left = max(1, cd - (now - row["last_ad"]))
         return web.json_response({"ok": False, "error": f"Please wait {left}s."})
-    db.c.execute("UPDATE users SET coins=coins+?, ads_watched=ads_watched+1, last_ad=? WHERE id=?",
-                 (db.geti("reward", 5), now, row["id"]))
-    db.c.commit()
-    return web.json_response(me_payload(db.user(row["id"])))
+    return web.json_response(me_payload(new))
 
 
 async def api_daily(request):
     row = await auth(request)
     now = int(time.time())
-    left = 86400 - (now - row["last_daily"])
-    if left > 0:
+    new = await db.users.find_one_and_update(
+        {"_id": row["_id"], "last_daily": {"$lte": now - 86400}},
+        {"$inc": {"coins": db.geti("daily_bonus", 50)}, "$set": {"last_daily": now}},
+        return_document=ReturnDocument.AFTER)
+    if not new:
+        left = 86400 - (now - row["last_daily"])
         return web.json_response({"ok": False, "error": f"Come back in {left // 3600}h {(left % 3600) // 60}m."})
-    db.c.execute("UPDATE users SET coins=coins+?, last_daily=? WHERE id=?",
-                 (db.geti("daily_bonus", 50), now, row["id"]))
-    db.c.commit()
-    return web.json_response(me_payload(db.user(row["id"])))
+    return web.json_response(me_payload(new))
 
 
 async def api_vstart(request):
     """Called right before the ad is shown (starts the minimum-watch timer)."""
     row = await auth(request)
-    db.c.execute("UPDATE users SET last_start=? WHERE id=?", (int(time.time()), row["id"]))
-    db.c.commit()
+    await db.users.update_one({"_id": row["_id"]}, {"$set": {"last_start": int(time.time())}})
     return web.json_response({"ok": True})
 
 
@@ -194,11 +185,10 @@ async def api_verify(request):
     """Called after the ad finished: unlocks files for verify_minutes."""
     row = await auth(request)
     now = int(time.time())
-    if not row["last_start"] or now - row["last_start"] < 5:
+    if not row.get("last_start") or now - row["last_start"] < 5:
         return web.json_response({"ok": False, "error": "Ad not completed, try again."})
     until = now + db.geti("verify_minutes", 30) * 60
-    db.c.execute("UPDATE users SET verified_until=?, last_start=0 WHERE id=?", (until, row["id"]))
-    db.c.commit()
+    await db.users.update_one({"_id": row["_id"]}, {"$set": {"verified_until": until, "last_start": 0}})
     return web.json_response({"ok": True, "bot": STATE["bot"]})
 
 
@@ -234,24 +224,24 @@ def app_kb():
 async def send_file(bot: Bot, chat_id: int, f):
     send = {"document": bot.send_document, "video": bot.send_video,
             "photo": bot.send_photo, "audio": bot.send_audio}[f["ftype"]]
-    await send(chat_id, f["file_id"], caption=f["caption"] or None)
+    await send(chat_id, f["file_id"], caption=f.get("caption") or None)
 
 
 @user_router.message(CommandStart())
 async def start(m: Message, command: CommandObject, bot: Bot):
-    row = db.upsert({"id": m.from_user.id, "first_name": m.from_user.first_name,
-                     "username": m.from_user.username})
-    if row["banned"]:
+    row = await db.upsert({"id": m.from_user.id, "first_name": m.from_user.first_name,
+                           "username": m.from_user.username})
+    if row.get("banned"):
         return
     arg = command.args or ""
     if arg.startswith("f_"):
         code = arg[2:]
-        f = db.c.execute("SELECT * FROM files WHERE code=?", (code,)).fetchone()
+        f = await db.files.find_one({"_id": code})
         if not f:
             await m.answer("❌ File not found or removed.")
             return
         gate_off = db.get("ads_enabled") != "1" or not db.get("zone_id")
-        if gate_off or row["verified_until"] > time.time():
+        if gate_off or row.get("verified_until", 0) > time.time():
             await send_file(bot, m.chat.id, f)
             return
         mins = db.geti("verify_minutes", 30)
@@ -284,7 +274,8 @@ NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes"}
 LABELS = {
     "zone_id": "Monetag Zone ID", "sdk_url": "Monetag SDK URL",
     "reward": "Reward per ad (coins)", "cooldown": "Cooldown (seconds)",
-    "daily_bonus": "Daily bonus (coins)", "verify_minutes": "Verify validity (minutes)", "verify_tag": "Verification tag (HTML meta tag, or '-' to clear)",
+    "daily_bonus": "Daily bonus (coins)", "verify_minutes": "Verify validity (minutes)",
+    "verify_tag": "Verification tag (HTML meta tag, or '-' to clear)",
     "welcome": "Welcome text (HTML ok, use {name})",
 }
 
@@ -306,7 +297,7 @@ def panel():
         [b(f"💰 Reward ({db.get('reward')})", "s:reward"),
          b(f"⏱ Cooldown ({db.get('cooldown')}s)", "s:cooldown")],
         [b(f"🎁 Daily ({db.get('daily_bonus')})", "s:daily_bonus"), b("🏷 Verify Tag", "s:verify_tag")],
-        [b(f"⏳ Unlock Time ({db.get('verify_minutes')}m)", "s:verify_minutes")],
+        [b(f"⏳ Unlock Time ({db.get('verify_minutes')}m)", "s:verify_minutes"), b("📁 Files", "a:files")],
         [b("📝 Welcome Text", "s:welcome"), b("🚫 Ban / Unban", "a:ban")],
     ]
     if config.WEBAPP_URL:
@@ -317,7 +308,8 @@ def panel():
 def panel_text():
     zone = db.get("zone_id") or "❗ not set"
     return (f"⚙️ <b>Admin Panel</b> · v{config.VERSION}\n\n🆔 Zone: <code>{html.escape(zone)}</code>\n"
-            f"🌐 URL: <code>{html.escape(config.WEBAPP_URL or 'not set')}</code>")
+            f"🌐 URL: <code>{html.escape(config.WEBAPP_URL or 'not set')}</code>\n"
+            f"📎 Send any file here to create a gated share link.")
 
 
 @admin_router.message(Command("admin"))
@@ -336,19 +328,48 @@ async def home(c: CallbackQuery, state: FSMContext):
 @admin_router.callback_query(F.data.startswith("t:"))
 async def toggle(c: CallbackQuery):
     k = c.data[2:]
-    db.set(k, "0" if db.get(k) == "1" else "1")
+    await db.set(k, "0" if db.get(k) == "1" else "1")
     await c.message.edit_reply_markup(reply_markup=panel())
     await c.answer("Updated ✅")
 
 
 @admin_router.callback_query(F.data == "a:stats")
 async def stats(c: CallbackQuery):
-    s = db.stats()
+    s = await db.stats()
     t = (f"📊 <b>Stats</b>\n\n👥 Users: <b>{s['users']}</b> (+{s['new24']} in 24h)\n"
-         f"📺 Ads watched: <b>{s['ads']}</b>\n🪙 Coins given: <b>{s['coins']}</b>\n🚫 Banned: <b>{s['banned']}</b>")
+         f"📺 Ads watched: <b>{s['ads']}</b>\n🪙 Coins given: <b>{s['coins']}</b>\n"
+         f"📁 Files: <b>{s['files']}</b>\n🚫 Banned: <b>{s['banned']}</b>")
     await c.message.edit_text(t, reply_markup=InlineKeyboardMarkup(
         inline_keyboard=[[b("🔄 Refresh", "a:stats"), b("⬅️ Back", "a:home")]]))
     await c.answer()
+
+
+async def files_view():
+    docs = await db.files.find().sort("added", -1).to_list(10)
+    if not docs:
+        text = "📁 <b>Files</b>\n\nNo files yet. Send a file to the bot to add one."
+    else:
+        text = "📁 <b>Latest files</b> (tap 🗑 to delete)\n\n" + "\n".join(
+            f"• <code>{d['_id']}</code> · {d['ftype']}\n  https://t.me/{STATE['bot']}?start=f_{d['_id']}"
+            for d in docs)
+    rows = [[b(f"🗑 {d['_id']}", f"d:{d['_id']}")] for d in docs]
+    rows.append([b("⬅️ Back", "a:home")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@admin_router.callback_query(F.data == "a:files")
+async def files_list(c: CallbackQuery):
+    text, kb = await files_view()
+    await c.message.edit_text(text, reply_markup=kb, disable_web_page_preview=True)
+    await c.answer()
+
+
+@admin_router.callback_query(F.data.startswith("d:"))
+async def file_del(c: CallbackQuery):
+    await db.files.delete_one({"_id": c.data[2:]})
+    text, kb = await files_view()
+    await c.message.edit_text(text, reply_markup=kb, disable_web_page_preview=True)
+    await c.answer("Deleted ✅")
 
 
 back_kb = InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", "a:home")]])
@@ -394,21 +415,22 @@ async def got_value(m: Message, state: FSMContext, bot: Bot):
             return
         if k == "verify_tag" and v == "-":
             v = ""
-        db.set(k, v)
+        await db.set(k, v)
         await m.answer("✅ Saved.\n\n" + panel_text(), reply_markup=panel())
 
     elif kind == "ban":
         t = (m.text or "").strip()
-        if not t.isdigit() or not db.user(int(t)):
+        u = await db.users.find_one({"_id": int(t)}) if t.isdigit() else None
+        if not u:
             await m.answer("❌ User not found.", reply_markup=panel())
             return
-        db.c.execute("UPDATE users SET banned = 1 - banned WHERE id=?", (int(t),))
-        db.c.commit()
-        st = "BANNED 🚫" if db.user(int(t))["banned"] else "UNBANNED ✅"
+        new = 0 if u.get("banned") else 1
+        await db.users.update_one({"_id": u["_id"]}, {"$set": {"banned": new}})
+        st = "BANNED 🚫" if new else "UNBANNED ✅"
         await m.answer(f"User <code>{t}</code> is now {st}", reply_markup=panel())
 
     elif kind == "bc":
-        ids = db.all_ids()
+        ids = await db.all_ids()
         note = await m.answer(f"📢 Sending to {len(ids)} users…")
         ok = fail = 0
         for uid in ids:
@@ -433,9 +455,8 @@ async def add_file(m: Message):
     else:
         t, fid = "photo", m.photo[-1].file_id
     code = secrets.token_urlsafe(6)
-    db.c.execute("INSERT INTO files VALUES(?,?,?,?,?)",
-                 (code, fid, t, m.caption or "", int(time.time())))
-    db.c.commit()
+    await db.files.insert_one({"_id": code, "file_id": fid, "ftype": t,
+                               "caption": m.caption or "", "added": int(time.time())})
     await m.answer(f"✅ File saved.\n\n🔗 Share link:\n<code>https://t.me/{STATE['bot']}?start=f_{code}</code>")
 
 
@@ -443,6 +464,10 @@ async def add_file(m: Message):
 async def main():
     if not config.BOT_TOKEN:
         raise SystemExit("BOT_TOKEN missing")
+    if not config.MONGO_URI:
+        raise SystemExit("MONGO_URI missing")
+    await db.init()
+    log.info("MongoDB connected")
 
     app = web.Application()
     app.add_routes([

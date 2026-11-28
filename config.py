@@ -1,18 +1,21 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "1.1"
+VERSION = "1.2"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 # Comma separated admin Telegram IDs, e.g. "12345,67890"
 ADMIN_IDS = [int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x]
 
+# MongoDB (Atlas free cluster). Example: mongodb+srv://user:pass@cluster0.xxxx.mongodb.net/
+MONGO_URI = os.getenv("MONGO_URI", "")
+DB_NAME = os.getenv("DB_NAME", "monetag_bot")
+
 # ---------- AUTO ----------
 PORT = int(os.getenv("PORT", "10000"))
 # Render automatically sets RENDER_EXTERNAL_URL. Or set WEBAPP_URL yourself.
 WEBAPP_URL = os.getenv("WEBAPP_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
-DB_PATH = os.getenv("DB_PATH", "bot.db")
 
 # ---------- DEFAULTS (later change from the /admin panel) ----------
 DEFAULTS = {
