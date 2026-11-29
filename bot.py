@@ -96,6 +96,24 @@ async def cb_features(c: CallbackQuery):
     await c.answer()
 
 
+async def start_sticker(bot: Bot, chat_id: int):
+    """Show the start sticker for N seconds, then delete it (works for /start and deep links)."""
+    sid = db.get("start_sticker")
+    if not sid:
+        return
+    secs = max(1, min(db.geti("sticker_secs", 2), 15))
+    try:
+        msg = await bot.send_sticker(chat_id, sid)
+    except Exception as e:
+        log.warning("start sticker: %s", e)
+        return
+    await asyncio.sleep(secs)
+    try:
+        await msg.delete()
+    except Exception:
+        pass
+
+
 @user_router.message(CommandStart())
 async def start(m: Message, command: CommandObject, bot: Bot):
     row, is_new = await db.upsert({"id": m.from_user.id, "first_name": m.from_user.first_name,
@@ -105,18 +123,21 @@ async def start(m: Message, command: CommandObject, bot: Bot):
     if row.get("banned"):
         return
 
+    st = spawn(start_sticker(bot, m.chat.id))  # sticker plays while everything else is prepared
     arg = command.args or ""
     if arg.startswith("g_"):
-        if not await exists(arg):
+        valid, missing = await asyncio.gather(exists(arg), missing_channels(bot, m.from_user.id))
+        await st
+        if not valid:
             await m.answer("❌ This link is invalid or has been removed.")
             return
-        missing = await missing_channels(bot, m.from_user.id)  # force subscribe
-        if missing:
+        if missing:  # force subscribe
             await send_prompt(bot, m.chat.id, missing, arg)
             return
         await proceed(bot, m.from_user.id, arg)  # ad verification -> delivery
         return
 
+    await st
     await m.answer(welcome_text(m.from_user.first_name), reply_markup=home_kb(m.from_user.id))
 
 

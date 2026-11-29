@@ -84,12 +84,14 @@ class AdminForm(StatesGroup):
     add = State()
 
 
-NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes", "autodel_minutes"}
+NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes", "autodel_minutes", "sticker_secs"}
+RANGES = {"sticker_secs": (1, 15)}  # allowed min/max for some numbers
 LABELS = {
     "zone_id": "Monetag Zone ID", "sdk_url": "Monetag SDK URL",
     "reward": "Reward per ad (coins)", "cooldown": "Cooldown (seconds)",
     "daily_bonus": "Daily bonus (coins)", "verify_minutes": "Verify validity (minutes)",
     "autodel_minutes": "Auto delete time in minutes (0 = OFF)",
+    "sticker_secs": "Start sticker time in seconds (1-15)",
     "verify_tag": "Verification tag (HTML meta tag, or '-' to clear)",
     "welcome": "Welcome text (HTML ok, use {name})",
 }
@@ -172,6 +174,22 @@ async def ask_channel(c: CallbackQuery, state: FSMContext):
     await c.answer()
 
 
+@admin_router.callback_query(F.data.startswith("k:"))
+async def ask_sticker(c: CallbackQuery, state: FSMContext):
+    _, k, p = c.data.split(":")
+    await state.set_state(Form.value)
+    await state.update_data(kind="sticker", key=k, back=p)
+    cur = "✅ set" if db.get("start_sticker") else "not set"
+    await show(
+        c,
+        f"🎞 <b>Start Sticker</b> · {cur}\n\n"
+        f"Send a sticker (animated, video or loading sticker). It plays for "
+        f"<b>{db.geti('sticker_secs', 2)}s</b> when someone presses /start (also via deep links), "
+        "then it is deleted and the home page appears.\n\nSend <code>-</code> to remove.",
+        InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", f"{p}:home")]]))
+    await c.answer()
+
+
 @admin_router.message(Form.value, not_cmd)
 async def got_value(m: Message, state: FSMContext, bot: Bot):
     d = await state.get_data()
@@ -181,9 +199,11 @@ async def got_value(m: Message, state: FSMContext, bot: Bot):
 
     if kind == "set":
         k, v = d["key"], (m.text or "").strip()
-        if k in NUMERIC and not v.isdigit():
+        lo, hi = RANGES.get(k, (0, 10 ** 9))
+        if k in NUMERIC and not (v.isdigit() and lo <= int(v) <= hi):
             text, kb = view_for(back)
-            await m.answer("❌ Numbers only.\n\n" + text, reply_markup=kb)
+            msg = f"❌ Send a number between {lo} and {hi}." if k in RANGES else "❌ Numbers only."
+            await m.answer(msg + "\n\n" + text, reply_markup=kb)
             return
         if k == "verify_tag" and v == "-":
             v = ""
@@ -223,6 +243,18 @@ async def got_value(m: Message, state: FSMContext, bot: Bot):
         text, kb = view_for(back)
         await m.answer(f"✅ {CHANNELS[k]} set: <b>{html.escape(chat.title or str(cid))}</b>\n\n" + text,
                        reply_markup=kb)
+
+    elif kind == "sticker":
+        if m.sticker:
+            await db.set("start_sticker", m.sticker.file_id)
+            note = "✅ Start sticker saved."
+        elif (m.text or "").strip() == "-":
+            await db.set("start_sticker", "")
+            note = "✅ Start sticker removed."
+        else:
+            note = "❌ Please send a sticker (or - to remove)."
+        text, kb = view_for(back)
+        await m.answer(note + "\n\n" + text, reply_markup=kb)
 
     elif kind == "ban":
         t = (m.text or "").strip()

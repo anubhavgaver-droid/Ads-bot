@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.8
+- Start sticker: shown on every /start (direct, shared bot link or file deep link) for N seconds, then deleted, then the home page / link flow continues
+- Set from Settings -> File Store -> 🎞 Start Sticker (just send any sticker, the file id is fetched automatically; "-" removes it)
+- Sticker time adjustable 1-15 seconds (⏱ Sticker Time)
+- Force-sub / link checks run while the sticker plays, so deep links stay fast
+
 ## v1.7
 - Project renamed: File Store Bot (folder file_store_bot, zip file_store_bot_vX.Y.zip)
 - Home page: ⚙️ Settings button visible only to owners/admins

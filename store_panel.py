@@ -25,7 +25,8 @@ def store_view():
         "📁 <b>File Store</b>\n\n"
         f"🗄 DB channel: <code>{db.get('db_channel') or 'not set'}</code>\n"
         f"📜 Log channel: <code>{db.get('log_channel') or 'not set'}</code>\n"
-        f"🛡 Protect: {onoff('protect_content')}  ·  ⏳ Auto delete: {autodel_label()}\n\n"
+        f"🛡 Protect: {onoff('protect_content')}  ·  ⏳ Auto delete: {autodel_label()}\n"
+        f"🎞 Start sticker: {chan('start_sticker')}  ·  {db.geti('sticker_secs', 2)}s\n\n"
         "Commands: /genlink · /batch · /custom_batch")
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [b(f"🗄 DB Channel {chan('db_channel')}", "c:db_channel:sp"),
@@ -33,6 +34,8 @@ def store_view():
         [b("📢 Force Sub", "fs:menu"), b("🔗 Links", "sp:links")],
         [b(f"🛡 Protect: {onoff('protect_content')}", "t:protect_content:sp"),
          b(f"⏳ Auto Delete: {autodel_label()}", "s:autodel_minutes:sp")],
+        [b(f"🎞 Start Sticker {chan('start_sticker')}", "k:start_sticker:sp"),
+         b(f"⏱ Sticker Time ({db.geti('sticker_secs', 2)}s)", "s:sticker_secs:sp")],
         [b("📝 Welcome Text", "s:welcome:sp")],
         [b("⬅️ Back", "a:home")],
     ])

@@ -1,7 +1,7 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "1.7"
+VERSION = "1.8"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -37,6 +37,8 @@ DEFAULTS = {
     "restart_by": "",          # internal
     "protect_content": "0",    # 1 = users cannot forward/save delivered files
     "autodel_minutes": "0",    # delete delivered files after N minutes (0 = OFF)
+    "start_sticker": "",       # sticker file_id shown on /start (set from the panel)
+    "sticker_secs": "2",       # how long the start sticker stays (seconds)
     "verify_minutes": "30",    # after one ad, file access stays unlocked this long
     "verify_tag": "",          # Monetag verification meta tag (if asked)
     "welcome": "👋 Hello <b>{name}</b>!\n\nI'm a <b>File Store Bot</b> — I keep files safe and share them through special links.\n\nOpen a file link to get your files.",
