@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4 - File Store bot
+- Code split into: bot.py (entry), config.py, db.py (all DB + variables), links.py (link commands), admin.py (panel), web.py (server)
+- /genlink: single link for any message (file, text, link...), saved into the DB channel
+- /batch: forward FIRST and LAST channel post (or send their links) -> one link for everything in between (bot must be admin in that channel)
+- /custom_batch: send files one by one, /done -> one link
+- Admin sends a file directly -> auto single link
+- Admin panel: DB Channel, Log Channel, Links manager, Restart Bot button
+- Log channel gets #new_user (profile details) and #restart (every deploy/restart) messages
+- File verify keeps working on every link; Rewards/Coins mini app is OFF by default (toggle in panel)
+- Old v1.3 file links (f_...) are not supported - recreate links with /genlink
+
 ## v1.3
 - File verify and Rewards are now fully separate
 - File link opens a clean "Click to Verify" screen (no coins/rewards UI), runs the ad directly
