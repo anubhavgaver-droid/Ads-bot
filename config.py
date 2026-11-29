@@ -1,7 +1,7 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "2.0"
+VERSION = "2.1"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -20,7 +20,7 @@ LINK_SECRET = os.getenv("LINK_SECRET", "")
 
 MAX_BATCH = int(os.getenv("MAX_BATCH", "5000"))   # max messages in one /batch range
 FSUB_MAX = 10   # max force-subscribe channels (hard limit)
-TZ_MINUTES = int(os.getenv("TZ_MINUTES", "330"))  # timezone offset for "midnight" (330 = IST)
+TIMEZONE = os.getenv("TIMEZONE", "Asia/Kolkata")  # India time (IST): midnight reset + log times
 
 # ---------- AUTO ----------
 PORT = int(os.getenv("PORT", "10000"))

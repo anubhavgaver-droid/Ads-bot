@@ -30,7 +30,7 @@ DB_NAME=
 MONETAG_ZONE_ID=
 WEBAPP_URL=
 PYTHON_VERSION=
-TZ_MINUTES=         (optional, default 330 = IST; used for the midnight reset)
+TIMEZONE=          (optional, default Asia/Kolkata = India time; used for the midnight reset + log times)
 
 Build: pip install -r requirements.txt     Start: python bot.py
 More admins (same permissions as owners): Settings -> Admins -> Add Admin.

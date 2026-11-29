@@ -4,19 +4,32 @@ Cycle with 2 steps:
   verify 1/2  ->  free access for GAP minutes
   verify 2/2  ->  free access for ACCESS hours (24h)
   access over ->  start again from 1/2
-Unfinished progress (only 1/2 done) is reset at local midnight (config.TZ_MINUTES, default IST).
+Unfinished progress (only 1/2 done) is reset at local midnight (config.TIMEZONE, default Asia/Kolkata = IST).
 With 1 step: verify 1/1 -> free access for ACCESS hours.
 
 Per-user fields:  sv_step (steps completed), sv_day (local day of the last step), sv_until (access end).
 """
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import config
 
 
+def _tz():
+    """Bot time zone (default Asia/Kolkata = India time). Falls back to fixed IST +5:30."""
+    try:
+        return ZoneInfo(config.TIMEZONE)
+    except Exception:
+        return timezone(timedelta(hours=5, minutes=30))
+
+
 def local_day(ts: int) -> str:
-    local = datetime.fromtimestamp(ts, timezone.utc) + timedelta(minutes=config.TZ_MINUTES)
-    return local.strftime("%Y-%m-%d")
+    return datetime.fromtimestamp(ts, _tz()).strftime("%Y-%m-%d")
+
+
+def local_time_str() -> str:
+    """Current time in the bot time zone, e.g. '29 Nov 2026, 08:30:15 PM IST'."""
+    return datetime.now(_tz()).strftime("%d %b %Y, %I:%M:%S %p %Z")
 
 
 def needed_step(row: dict, now: int, steps: int) -> int:

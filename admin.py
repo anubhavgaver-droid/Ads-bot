@@ -26,6 +26,7 @@ from db import STATE, db, spawn
 from links import not_cmd
 from shortener import describe, parse_shortener
 from store_panel import store_view
+from svcycle import local_time_str
 from ui import admin_filter, b, clear_admin_commands, set_admin_commands
 from verify_panel import verify_view
 
@@ -67,7 +68,7 @@ async def announce_start(bot: Bot):
         bot,
         f"#restart ♻️ <b>Bot started / deployed</b>\n"
         f"v{config.VERSION} · @{STATE['bot']}\n"
-        f"🕒 {time.strftime('%d %b %Y, %H:%M:%S', time.gmtime())} UTC")
+        f"🕒 {local_time_str()}")
     rb = db.geti("restart_by")
     if rb:
         await db.set("restart_by", "")

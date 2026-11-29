@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.1
+- India time (Asia/Kolkata) everywhere: shortener midnight reset and #restart log time now use IST (env TIMEZONE, default Asia/Kolkata)
+- Replaces TZ_MINUTES; added tzdata to requirements
+
 ## v2.0
 - Shortener verification added next to Monetag: ONE mode is active at a time (Settings -> 🔐 Verification: Monetag Ad / Shortener / OFF)
 - Shortener cycle: Verify 1/2 -> free access for GAP minutes -> Verify 2/2 -> free access for 24h (hours adjustable); 1-step mode also available
