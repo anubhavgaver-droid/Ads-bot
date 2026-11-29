@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.9
+- Links are now encrypted base64 URLs (AES-256-GCM, linkcrypt.py) for single, batch and custom batch - nobody can decode, guess or edit them
+- Normal links (?start=g_xxxx) removed - old links stop working, recreate them
+- New env var LINK_SECRET (falls back to BOT_TOKEN if empty); new dependency: cryptography
+
 ## v1.8
 - Start sticker: shown on every /start (direct, shared bot link or file deep link) for N seconds, then deleted, then the home page / link flow continues
 - Set from Settings -> File Store -> 🎞 Start Sticker (just send any sticker, the file id is fetched automatically; "-" removes it)

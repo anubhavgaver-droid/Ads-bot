@@ -4,7 +4,8 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup
 
-from db import STATE, db
+from db import db
+from linkcrypt import link_url
 from ui import admin_filter, b, onoff
 
 store_router = Router()
@@ -52,7 +53,7 @@ async def links_view():
     for d in docs:
         n = len(d["ids"]) if "ids" in d else d["last"] - d["first"] + 1
         lines.append(f"• <code>{d['_id']}</code> · {d['kind']} · {n} file(s) · 👁 {d.get('views', 0)}\n"
-                     f"  https://t.me/{STATE['bot']}?start=g_{d['_id']}")
+                     f"  {link_url(d['_id'])}")
     rows = [[b(f"🗑 {d['_id']}", f"d:{d['_id']}")] for d in docs]
     rows.append([b("⬅️ Back", "sp:home")])
     return ("🔗 <b>Latest links</b> (tap 🗑 to delete)\n\n" + "\n".join(lines),

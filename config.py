@@ -1,7 +1,7 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "1.8"
+VERSION = "1.9"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -13,6 +13,10 @@ ADMIN_IDS = OWNER_IDS  # backwards-compatible alias
 # MongoDB (Atlas free cluster). Example: mongodb+srv://user:pass@cluster0.xxxx.mongodb.net/
 MONGO_URI = os.getenv("MONGO_URI", "")
 DB_NAME = os.getenv("DB_NAME", "monetag_bot")
+
+# Secret key for encrypting link payloads. Any long random text. Falls back to BOT_TOKEN if empty.
+# Keep it the same forever - changing it breaks all existing links.
+LINK_SECRET = os.getenv("LINK_SECRET", "")
 
 MAX_BATCH = int(os.getenv("MAX_BATCH", "5000"))   # max messages in one /batch range
 FSUB_MAX = 10   # max force-subscribe channels (hard limit)

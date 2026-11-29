@@ -71,6 +71,7 @@ FEATURES_TEXT = (
     "🔗 <b>Gen Link</b> — one link for a single file\n"
     "📦 <b>Batch</b> — one link for a whole range of channel posts\n"
     "🗂 <b>Custom Batch</b> — pick any files, get one link\n"
+    "🔐 <b>Encrypted links</b> — AES-256, nobody can decode them\n"
     "🛡 <b>Protect content</b> — no forwarding / saving (optional)\n"
     "⏳ <b>Auto delete</b> — files vanish after a set time (optional)\n"
     "❌ <b>Cancel</b> — stop a delivery anytime\n"
@@ -125,7 +126,7 @@ async def start(m: Message, command: CommandObject, bot: Bot):
 
     st = spawn(start_sticker(bot, m.chat.id))  # sticker plays while everything else is prepared
     arg = command.args or ""
-    if arg.startswith("g_"):
+    if arg:  # every deep link is an encrypted payload
         valid, missing = await asyncio.gather(exists(arg), missing_channels(bot, m.from_user.id))
         await st
         if not valid:

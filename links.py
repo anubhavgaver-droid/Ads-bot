@@ -5,7 +5,7 @@ Link types (stored in db.links):
   custom  -> several messages copied into the DB channel (list of ids)
   batch   -> a range first..last of messages that already live in a channel
              where the bot is admin (nothing is copied, files stay in that channel)
-Deep link format:  https://t.me/<bot>?start=g_<code>
+Deep link format:  https://t.me/<bot>?start=<AES-256 encrypted base64 payload> (see linkcrypt.py)
 """
 import asyncio
 import html
@@ -24,6 +24,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 import config
 from db import STATE, db
+from linkcrypt import decode_payload, link_url
 from ui import admin_filter
 
 log = logging.getLogger("links")
@@ -38,10 +39,6 @@ MEDIA = {"document", "video", "photo", "audio", "voice", "animation", "video_not
 def not_cmd(m: Message) -> bool:
     """True for anything that is not a /command (files, text, links ...)."""
     return not (m.text and m.text.startswith("/"))
-
-
-def link_url(code: str) -> str:
-    return f"https://t.me/{STATE['bot']}?start=g_{code}"
 
 
 async def create_link(kind, chat, ids=None, first=None, last=None) -> str:
@@ -100,7 +97,8 @@ async def parse_ref(m: Message, bot: Bot):
 
 # ======================= delivery (used by bot.py / web.py) =======================
 async def exists(payload: str) -> bool:
-    return payload.startswith("g_") and await db.links.count_documents({"_id": payload[2:]}, limit=1) > 0
+    code = decode_payload(payload)
+    return bool(code) and await db.links.count_documents({"_id": code}, limit=1) > 0
 
 
 CANCELS = {}  # token -> (user id, asyncio.Event)
@@ -150,9 +148,10 @@ async def autodelete_loop(bot: Bot):
 
 async def deliver(bot: Bot, uid: int, payload: str) -> int:
     """Send all files of a link to the user (with Cancel button). Returns how many were sent."""
-    if not payload.startswith("g_"):
+    code = decode_payload(payload)
+    if not code:
         return 0
-    d = await db.links.find_one_and_update({"_id": payload[2:]}, {"$inc": {"views": 1}})
+    d = await db.links.find_one_and_update({"_id": code}, {"$inc": {"views": 1}})
     if not d:
         return 0
     ids = list(d["ids"]) if "ids" in d else range(d["first"], d["last"] + 1)

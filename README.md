@@ -12,6 +12,7 @@ Monetag ad verification, auto delete, protect content, multi-admin panel. MongoD
 - store_panel.py  File Store panel (DB / log channel, force sub, links, protect, auto delete)
 - ads_panel.py    Ads panel (Monetag zone, verify, rewards, in-app)
 - links.py        /genlink /batch /custom_batch + delivery
+- linkcrypt.py    AES-256 encrypted base64 link payloads
 - fsub.py         Force subscribe (max 10 channels, normal / request)
 - web.py          web server for Render + mini app API
 - webapp/index.html  mini app (verify screen + rewards)
@@ -20,6 +21,7 @@ Monetag ad verification, auto delete, protect content, multi-admin panel. MongoD
 BOT_TOKEN=
 OWNER_IDS=          (comma separated, full control; the older ADMIN_IDS also works)
 MONGO_URI=
+LINK_SECRET=        (any long random text; keep it forever - changing it breaks old links)
 DB_NAME=
 MONETAG_ZONE_ID=
 WEBAPP_URL=
