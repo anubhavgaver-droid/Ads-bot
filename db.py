@@ -32,6 +32,7 @@ class DB:
         self.client = None
         self.users = self.links = self.settings = self.deletes = None
         self.fsub = self.fsub_req = self.admins = self.vtokens = None
+        self.fsub_n = 0  # number of force-sub channels (cache for the panel)
         self.admin_ids = set(config.OWNER_IDS)  # owners + added admins (cache)
         self.cache = {}  # settings cache -> sync reads are instant
 
@@ -47,6 +48,7 @@ class DB:
         await self.deletes.create_index("at")
         await self.fsub_req.create_index("chat")
         await self.vtokens.create_index("exp", expireAfterSeconds=0)  # tokens clean themselves up
+        self.fsub_n = await self.fsub.count_documents({})
         for k, v in config.DEFAULTS.items():
             await self.settings.update_one({"_id": k}, {"$setOnInsert": {"v": str(v)}}, upsert=True)
         async for s in self.settings.find():

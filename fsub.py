@@ -25,7 +25,7 @@ from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton,
 import config
 from db import db
 from links import not_cmd
-from ui import admin_filter
+from ui import PER_PAGE, admin_filter, pager
 from verify import proceed
 
 log = logging.getLogger("fsub")
@@ -138,7 +138,12 @@ async def make_link(bot: Bot, chat, mode: str) -> str:
     return l.invite_link
 
 
-async def menu_view():
+async def refresh_count():
+    db.fsub_n = await db.fsub.count_documents({})
+
+
+async def menu_view(page: int = 0):
+    """Full list in the text + 5 channels per page in the buttons (Back / Next)."""
     chs = await channels()
     if chs:
         lines = "\n".join(
@@ -148,37 +153,56 @@ async def menu_view():
     else:
         lines = "No channels added yet."
     text = (f"📢 <b>Force Subscribe</b> · {len(chs)}/{config.FSUB_MAX}\n\n{lines}\n\n"
-            "Tap a channel to switch <b>Normal ⇄ Request</b>, 🗑 to remove.")
+            "Tap 🔁 to switch <b>Normal ⇄ Request</b>, 🗑 to remove.")
+    page, nav = pager("fs:pg", page, len(chs))
     rows = []
-    for c in chs:
+    for c in chs[page * PER_PAGE:(page + 1) * PER_PAGE]:
         mode = "Request" if c["mode"] == "request" else "Normal"
-        rows.append([b(f"🔁 {c['title'][:22]} · {mode}", f"fs:m:{c['_id']}"), b("🗑", f"fs:d:{c['_id']}")])
+        rows.append([b(f"🔁 {c['title'][:20]} · {mode}", f"fs:m:{c['_id']}:{page}"),
+                     b("🗑", f"fs:d:{c['_id']}:{page}")])
+    if nav:
+        rows.append(nav)
     rows.append([b("➕ Add Channel", "fs:add")])
-    rows.append([b("⬅️ Back", "sp:home")])
+    rows.append([b("⬅️ Back", "p3:home")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _show_menu(c: CallbackQuery, page: int = 0):
+    text, kb = await menu_view(page)
+    try:
+        await c.message.edit_text(text, reply_markup=kb)
+    except Exception:
+        pass
 
 
 @fsub_admin_router.callback_query(F.data == "fs:menu")
 async def menu(c: CallbackQuery, state: FSMContext):
     await state.clear()
-    text, kb = await menu_view()
-    await c.message.edit_text(text, reply_markup=kb)
+    await _show_menu(c, 0)
+    await c.answer()
+
+
+@fsub_admin_router.callback_query(F.data.startswith("fs:pg:"))
+async def menu_page(c: CallbackQuery):
+    await _show_menu(c, int(c.data.split(":")[2]))
     await c.answer()
 
 
 @fsub_admin_router.callback_query(F.data.startswith("fs:d:"))
 async def delete(c: CallbackQuery):
-    cid = int(c.data.split(":")[2])
+    parts = c.data.split(":")
+    cid, page = int(parts[2]), int(parts[3]) if len(parts) > 3 else 0
     await db.fsub.delete_one({"_id": cid})
     await db.fsub_req.delete_many({"chat": cid})
-    text, kb = await menu_view()
-    await c.message.edit_text(text, reply_markup=kb)
+    await refresh_count()
+    await _show_menu(c, page)
     await c.answer("Removed ✅")
 
 
 @fsub_admin_router.callback_query(F.data.startswith("fs:m:"))
 async def toggle_mode(c: CallbackQuery, bot: Bot):
-    cid = int(c.data.split(":")[2])
+    parts = c.data.split(":")
+    cid, page = int(parts[2]), int(parts[3]) if len(parts) > 3 else 0
     ch = await db.fsub.find_one({"_id": cid})
     if not ch:
         await c.answer("Not found.")
@@ -192,8 +216,7 @@ async def toggle_mode(c: CallbackQuery, bot: Bot):
                        "admin right in that channel.", show_alert=True)
         return
     await db.fsub.update_one({"_id": cid}, {"$set": {"mode": new, "link": link}})
-    text, kb = await menu_view()
-    await c.message.edit_text(text, reply_markup=kb)
+    await _show_menu(c, page)
     await c.answer(f"Mode: {new.title()}")
 
 
@@ -271,7 +294,7 @@ async def add_mode(c: CallbackQuery, state: FSMContext, bot: Bot):
         {"_id": d["cid"]},
         {"$set": {"title": d["title"], "mode": mode, "link": link, "added": int(time.time())}},
         upsert=True)
+    await refresh_count()
     await state.clear()
-    text, kb = await menu_view()
-    await c.message.edit_text(text, reply_markup=kb)
+    await _show_menu(c, 0)
     await c.answer("✅ Added")

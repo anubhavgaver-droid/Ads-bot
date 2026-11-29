@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.2 - one clean Settings panel
+- Single Settings panel with 4 pages and Back / Next: 1 Verification · 2 Mini App & Rewards · 3 File Store · 4 Manage
+- Verification page: nothing active -> [➕ Add Verification] -> choose Monetag Ad or Shortener; active one shows ALL its settings (zone, token/verify tag, in-app ads, timers, shortener, tutorial) + Change / Remove. Only one can be active
+- Every timer has quick-pick buttons (tap the timer -> choose 5m / 10m / 1h ... or ✏️ Custom): auto delete, sticker time, unlock time, gap, access, min time, cooldown, steps
+- Toggles show ✅ when ON and ❌ when OFF; Protect Content moved to the bottom of the File Store page
+- Force Sub: full channel list in one screen (Normal / Request), 5 channels per page with Back / Next
+- Links and Admins lists are paged too (5 per page)
+- Verification default is now OFF for new installs (add it from the panel)
+
 ## v2.1
 - India time (Asia/Kolkata) everywhere: shortener midnight reset and #restart log time now use IST (env TIMEZONE, default Asia/Kolkata)
 - Replaces TZ_MINUTES; added tzdata to requirements

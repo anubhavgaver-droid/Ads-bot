@@ -18,7 +18,6 @@ from aiohttp import web
 
 import config
 from admin import admin_router, announce_start, log_new_user
-from ads_panel import ads_router
 from db import STATE, db, spawn
 from fsub import fsub_admin_router, fsub_router, missing_channels, send_prompt
 from linkcrypt import decode_payload
@@ -192,7 +191,6 @@ async def main():
     # order matters: admin panel first, then link commands, then normal users
     dp.include_router(admin_router)
     dp.include_router(store_router)
-    dp.include_router(ads_router)
     dp.include_router(verify_router)
     dp.include_router(fsub_admin_router)
     dp.include_router(links_router)

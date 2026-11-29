@@ -1,7 +1,7 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "2.1"
+VERSION = "2.2"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -43,7 +43,7 @@ DEFAULTS = {
     "autodel_minutes": "0",    # delete delivered files after N minutes (0 = OFF)
     "start_sticker": "",       # sticker file_id shown on /start (set from the panel)
     "sticker_secs": "2",       # how long the start sticker stays (seconds)
-    "verify_mode": "monetag",  # ONE active mode: monetag | shortener | off
+    "verify_mode": "off",      # ONE active mode: monetag | shortener | off (add it from Settings)
     "sv_steps": "2",           # shortener steps: 1 or 2
     "sv_gap_min": "60",        # access (minutes) after step 1/2, before 2/2 is asked
     "sv_access_hours": "24",   # free access (hours) after the final step
