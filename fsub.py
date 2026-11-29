@@ -24,8 +24,9 @@ from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton,
 
 import config
 from db import db
-from links import not_cmd, proceed
+from links import not_cmd
 from ui import admin_filter
+from verify import proceed
 
 log = logging.getLogger("fsub")
 

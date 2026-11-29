@@ -16,10 +16,10 @@ def ads_view():
     text = (
         "📺 <b>Ads Settings</b> · Monetag\n\n"
         f"🆔 Zone: <code>{zone}</code>\n"
-        f"🔐 File verify: {onoff('verify_enabled')}  ·  unlock {db.get('verify_minutes')} min\n"
+        f"🔐 Verification: <b>{db.get('verify_mode') or 'monetag'}</b>  ·  Monetag unlock {db.get('verify_minutes')} min\n"
         f"🎮 Rewards: {onoff('ads_enabled')}  ·  📲 In-app: {onoff('inapp_enabled')}")
     rows = [
-        [b(f"🔐 File Verify (Ad): {onoff('verify_enabled')}", "t:verify_enabled:ap")],
+        [b("🔐 Verification Mode →", "vp:home")],
         [b(f"⏳ Unlock Time ({db.get('verify_minutes')}m)", "s:verify_minutes:ap"),
          b("🏷 Verify Tag", "s:verify_tag:ap")],
         [b("🆔 Zone ID", "s:zone_id:ap"), b("🔗 SDK URL", "s:sdk_url:ap")],

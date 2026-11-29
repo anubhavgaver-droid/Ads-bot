@@ -1,7 +1,7 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "1.9"
+VERSION = "2.0"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -20,6 +20,7 @@ LINK_SECRET = os.getenv("LINK_SECRET", "")
 
 MAX_BATCH = int(os.getenv("MAX_BATCH", "5000"))   # max messages in one /batch range
 FSUB_MAX = 10   # max force-subscribe channels (hard limit)
+TZ_MINUTES = int(os.getenv("TZ_MINUTES", "330"))  # timezone offset for "midnight" (330 = IST)
 
 # ---------- AUTO ----------
 PORT = int(os.getenv("PORT", "10000"))
@@ -28,7 +29,6 @@ WEBAPP_URL = os.getenv("WEBAPP_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
 
 # ---------- DEFAULTS (later change from the /admin panel) ----------
 DEFAULTS = {
-    "verify_enabled": "1",     # file gate: ad verification before sending files
     "ads_enabled": "0",        # rewards/coins mini app ON/OFF (turn ON when you add games etc.)
     "inapp_enabled": "1",      # in-app interstitial ON/OFF
     "zone_id": os.getenv("MONETAG_ZONE_ID", ""),   # Monetag dashboard > your Mini App > zone ID
@@ -43,6 +43,13 @@ DEFAULTS = {
     "autodel_minutes": "0",    # delete delivered files after N minutes (0 = OFF)
     "start_sticker": "",       # sticker file_id shown on /start (set from the panel)
     "sticker_secs": "2",       # how long the start sticker stays (seconds)
+    "verify_mode": "monetag",  # ONE active mode: monetag | shortener | off
+    "sv_steps": "2",           # shortener steps: 1 or 2
+    "sv_gap_min": "60",        # access (minutes) after step 1/2, before 2/2 is asked
+    "sv_access_hours": "24",   # free access (hours) after the final step
+    "sv_min_secs": "20",       # min seconds between getting the short link and coming back
+    "sh1": "", "sh2": "",      # shortener 1 / 2 ("domain API_KEY" or full API url with {url})
+    "tut_monetag": "", "tut_shortener": "",  # tutorial video links
     "verify_minutes": "30",    # after one ad, file access stays unlocked this long
     "verify_tag": "",          # Monetag verification meta tag (if asked)
     "welcome": "👋 Hello <b>{name}</b>!\n\nI'm a <b>File Store Bot</b> — I keep files safe and share them through special links.\n\nOpen a file link to get your files.",

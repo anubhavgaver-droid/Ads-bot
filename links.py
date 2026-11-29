@@ -226,24 +226,6 @@ async def deliver(bot: Bot, uid: int, payload: str) -> int:
     return len(sent_ids)
 
 
-async def proceed(bot: Bot, uid: int, payload: str):
-    """Ad-verification gate, then delivery (called after the force-sub check passed)."""
-    row = await db.users.find_one({"_id": uid}) or {}
-    if row.get("banned"):
-        return
-    gate_off = (db.get("verify_enabled") != "1" or not db.get("zone_id") or not config.WEBAPP_URL)
-    if gate_off or row.get("verified_until", 0) > time.time():
-        await deliver(bot, uid, payload)
-        return
-    mins = db.geti("verify_minutes", 30)
-    url = config.WEBAPP_URL.rstrip("/") + "/?verify=" + payload
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Click to Verify", web_app=WebAppInfo(url=url))]])
-    await bot.send_message(uid, f"🔒 Verify once to unlock your files.\n"
-                                f"After verification you get free access for <b>{mins} minutes</b>.",
-                           reply_markup=kb)
-
-
 @links_router.callback_query(F.data.startswith("x:"))
 async def cancel_delivery(c: CallbackQuery):
     item = CANCELS.get(c.data[2:])

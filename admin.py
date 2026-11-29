@@ -24,8 +24,10 @@ import config
 from ads_panel import ads_view
 from db import STATE, db, spawn
 from links import not_cmd
+from shortener import describe, parse_shortener
 from store_panel import store_view
 from ui import admin_filter, b, clear_admin_commands, set_admin_commands
+from verify_panel import verify_view
 
 log = logging.getLogger("admin")
 
@@ -84,33 +86,56 @@ class AdminForm(StatesGroup):
     add = State()
 
 
-NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes", "autodel_minutes", "sticker_secs"}
-RANGES = {"sticker_secs": (1, 15)}  # allowed min/max for some numbers
+NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes", "autodel_minutes", "sticker_secs",
+           "sv_steps", "sv_gap_min", "sv_access_hours", "sv_min_secs"}
+RANGES = {"sticker_secs": (1, 15), "sv_steps": (1, 2), "sv_gap_min": (1, 1440),
+          "sv_access_hours": (1, 168), "sv_min_secs": (0, 120)}  # allowed min/max for some numbers
 LABELS = {
     "zone_id": "Monetag Zone ID", "sdk_url": "Monetag SDK URL",
     "reward": "Reward per ad (coins)", "cooldown": "Cooldown (seconds)",
     "daily_bonus": "Daily bonus (coins)", "verify_minutes": "Verify validity (minutes)",
     "autodel_minutes": "Auto delete time in minutes (0 = OFF)",
     "sticker_secs": "Start sticker time in seconds (1-15)",
+    "sv_steps": "Shortener steps (1 or 2)",
+    "sv_gap_min": "Gap: free access minutes after step 1/2 (1-1440)",
+    "sv_access_hours": "Free access hours after the final step (1-168)",
+    "sv_min_secs": "Min seconds before the user may return (0-120)",
+    "sh1": "Shortener 1", "sh2": "Shortener 2 (optional, used for step 2/2)",
+    "tut_monetag": "Monetag tutorial video link", "tut_shortener": "Shortener tutorial video link",
     "verify_tag": "Verification tag (HTML meta tag, or '-' to clear)",
     "welcome": "Welcome text (HTML ok, use {name})",
 }
+HINTS = {
+    "sh1": "\n\nSend: <code>domain API_KEY</code>  (e.g. <code>gplinks.in abc123</code>)\n"
+           "or a full API URL containing <code>{url}</code>.\nSend <code>-</code> to remove.",
+    "sh2": "\n\nSame format as Shortener 1. Leave empty to use Shortener 1 for both steps.\n"
+           "Send <code>-</code> to remove.",
+    "tut_monetag": "\n\nSend the video link (https://…). Send <code>-</code> to remove.",
+    "tut_shortener": "\n\nSend the video link (https://…). Send <code>-</code> to remove.",
+}
+
+
 CHANNELS = {"db_channel": "🗄 DB Channel", "log_channel": "📜 Log Channel"}
+
+
+def display_value(k):
+    v = db.get(k)
+    return describe(v) if k in ("sh1", "sh2") and v else v  # never show API keys
 
 
 def hub_view():
     text = f"⚙️ <b>Settings</b> · v{config.VERSION}\n\nChoose a section 👇"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [b("📁 File Store", "sp:home"), b("📺 Ads", "ap:home")],
-        [b("👥 Admins", "ad:menu"), b("📊 Stats", "a:stats")],
-        [b("📢 Broadcast", "a:bc"), b("🚫 Ban / Unban", "a:ban")],
-        [b("🔄 Restart Bot", "a:restart")],
+        [b("🔐 Verification", "vp:home"), b("👥 Admins", "ad:menu")],
+        [b("📊 Stats", "a:stats"), b("📢 Broadcast", "a:bc")],
+        [b("🚫 Ban / Unban", "a:ban"), b("🔄 Restart Bot", "a:restart")],
         [b("⬅️ Back", "u:home")],
     ])
     return text, kb
 
 
-VIEWS = {"a": hub_view, "sp": store_view, "ap": ads_view}
+VIEWS = {"a": hub_view, "sp": store_view, "ap": ads_view, "vp": verify_view}
 
 
 def view_for(panel: str):
@@ -154,8 +179,8 @@ async def ask_setting(c: CallbackQuery, state: FSMContext):
     _, k, p = c.data.split(":")
     await state.set_state(Form.value)
     await state.update_data(kind="set", key=k, back=p)
-    cur = html.escape(db.get(k)) or "—"
-    await show(c, f"✏️ Send new value for <b>{LABELS[k]}</b>\n\nCurrent:\n<code>{cur}</code>",
+    cur = html.escape(display_value(k)) or "—"
+    await show(c, f"✏️ Send new value for <b>{LABELS[k]}</b>\n\nCurrent:\n<code>{cur}</code>" + HINTS.get(k, ""),
                InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", f"{p}:home")]]))
     await c.answer()
 
@@ -205,9 +230,30 @@ async def got_value(m: Message, state: FSMContext, bot: Bot):
             msg = f"❌ Send a number between {lo} and {hi}." if k in RANGES else "❌ Numbers only."
             await m.answer(msg + "\n\n" + text, reply_markup=kb)
             return
-        if k == "verify_tag" and v == "-":
+        err = None
+        if k in ("sh1", "sh2"):
+            if v == "-":
+                v = ""
+            elif not parse_shortener(v):
+                err = ("❌ Format: <code>domain API_KEY</code> (e.g. <code>gplinks.in abc123</code>) "
+                       "or a full API URL containing {url}.")
+        elif k in ("tut_monetag", "tut_shortener"):
+            if v == "-":
+                v = ""
+            elif not v.startswith(("http://", "https://")):
+                err = "❌ Send a link starting with http:// or https:// (or - to remove)."
+        elif k == "verify_tag" and v == "-":
             v = ""
+        if err:
+            text, kb = view_for(back)
+            await m.answer(err + "\n\n" + text, reply_markup=kb)
+            return
         await db.set(k, v)
+        if k in ("sh1", "sh2"):
+            try:
+                await m.delete()  # don't leave the API key lying in the chat
+            except Exception:
+                pass
         text, kb = view_for(back)
         await m.answer("✅ Saved.\n\n" + text, reply_markup=kb)
 

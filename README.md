@@ -13,6 +13,10 @@ Monetag ad verification, auto delete, protect content, multi-admin panel. MongoD
 - ads_panel.py    Ads panel (Monetag zone, verify, rewards, in-app)
 - links.py        /genlink /batch /custom_batch + delivery
 - linkcrypt.py    AES-256 encrypted base64 link payloads
+- verify.py       verification gate: Monetag ad OR shortener (1-2 steps)
+- svcycle.py      shortener cycle logic (steps, gap, 24h access, midnight reset)
+- shortener.py    URL shortener API helper
+- verify_panel.py Verification settings panel
 - fsub.py         Force subscribe (max 10 channels, normal / request)
 - web.py          web server for Render + mini app API
 - webapp/index.html  mini app (verify screen + rewards)
@@ -26,6 +30,7 @@ DB_NAME=
 MONETAG_ZONE_ID=
 WEBAPP_URL=
 PYTHON_VERSION=
+TZ_MINUTES=         (optional, default 330 = IST; used for the midnight reset)
 
 Build: pip install -r requirements.txt     Start: python bot.py
 More admins (same permissions as owners): Settings -> Admins -> Add Admin.

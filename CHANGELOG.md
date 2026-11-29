@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0
+- Shortener verification added next to Monetag: ONE mode is active at a time (Settings -> 🔐 Verification: Monetag Ad / Shortener / OFF)
+- Shortener cycle: Verify 1/2 -> free access for GAP minutes -> Verify 2/2 -> free access for 24h (hours adjustable); 1-step mode also available
+- Unfinished progress (only 1/2 done) resets at midnight (TZ_MINUTES, default IST); gap time, access hours, steps and min-time are all adjustable
+- Shortener 1 / Shortener 2 (domain + API key, or full API URL with {url}); 🧪 Test Shortener button; API keys are never shown in the panel
+- 📺 How to Verify (Tutorial) button for both Monetag and Shortener verification (links set from the panel)
+- One-time verification tokens (auto-expire) + minimum-time check against bypass; old File Verify switch migrated to the new mode
+
 ## v1.9
 - Links are now encrypted base64 URLs (AES-256-GCM, linkcrypt.py) for single, batch and custom batch - nobody can decode, guess or edit them
 - Normal links (?start=g_xxxx) removed - old links stop working, recreate them

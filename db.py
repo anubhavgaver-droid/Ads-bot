@@ -31,7 +31,7 @@ class DB:
     def __init__(self):
         self.client = None
         self.users = self.links = self.settings = self.deletes = None
-        self.fsub = self.fsub_req = self.admins = None
+        self.fsub = self.fsub_req = self.admins = self.vtokens = None
         self.admin_ids = set(config.OWNER_IDS)  # owners + added admins (cache)
         self.cache = {}  # settings cache -> sync reads are instant
 
@@ -41,10 +41,12 @@ class DB:
         self.users, self.links, self.settings, self.deletes = d.users, d.links, d.settings, d.deletes
         self.fsub, self.fsub_req = d.fsub, d.fsub_req  # force-sub channels / join requests
         self.admins = d.admins  # extra admins added from the bot
+        self.vtokens = d.vtokens  # shortener verification tokens
         await self.client.admin.command("ping")
         await self.links.create_index("created")
         await self.deletes.create_index("at")
         await self.fsub_req.create_index("chat")
+        await self.vtokens.create_index("exp", expireAfterSeconds=0)  # tokens clean themselves up
         for k, v in config.DEFAULTS.items():
             await self.settings.update_one({"_id": k}, {"$setOnInsert": {"v": str(v)}}, upsert=True)
         async for s in self.settings.find():
@@ -54,6 +56,10 @@ class DB:
         # upgrade old default welcome text (custom texts stay untouched)
         if self.cache.get("welcome") in config.OLD_WELCOMES:
             await self.set("welcome", config.DEFAULTS["welcome"])
+        # v2.0: old on/off switch -> verification mode (monetag | shortener | off)
+        if self.cache.get("verify_enabled") == "0":
+            await self.set("verify_mode", "off")
+            await self.set("verify_enabled", "1")
         try:
             STATE["mongo"] = (await self.client.server_info()).get("version", "?")
         except Exception:

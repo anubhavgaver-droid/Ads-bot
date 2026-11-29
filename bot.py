@@ -21,9 +21,12 @@ from admin import admin_router, announce_start, log_new_user
 from ads_panel import ads_router
 from db import STATE, db, spawn
 from fsub import fsub_admin_router, fsub_router, missing_channels, send_prompt
-from links import autodelete_loop, exists, links_router, proceed
+from linkcrypt import decode_payload
+from links import autodelete_loop, exists, links_router
 from store_panel import store_router
 from ui import ADMIN_COMMANDS
+from verify import handle_token, proceed
+from verify_panel import verify_router
 from web import keepalive, make_app
 
 logging.basicConfig(level=logging.INFO)
@@ -72,6 +75,7 @@ FEATURES_TEXT = (
     "📦 <b>Batch</b> — one link for a whole range of channel posts\n"
     "🗂 <b>Custom Batch</b> — pick any files, get one link\n"
     "🔐 <b>Encrypted links</b> — AES-256, nobody can decode them\n"
+    "✅ <b>Quick verification</b> — short ad or short link, then free access\n"
     "🛡 <b>Protect content</b> — no forwarding / saving (optional)\n"
     "⏳ <b>Auto delete</b> — files vanish after a set time (optional)\n"
     "❌ <b>Cancel</b> — stop a delivery anytime\n"
@@ -126,7 +130,12 @@ async def start(m: Message, command: CommandObject, bot: Bot):
 
     st = spawn(start_sticker(bot, m.chat.id))  # sticker plays while everything else is prepared
     arg = command.args or ""
-    if arg:  # every deep link is an encrypted payload
+    if arg:
+        if decode_payload(arg) is None and arg.startswith("vf_"):  # back from the shortener
+            await st
+            await handle_token(bot, m.from_user.id, m.chat.id, arg[3:])
+            return
+        # every other deep link is an encrypted file-link payload
         valid, missing = await asyncio.gather(exists(arg), missing_channels(bot, m.from_user.id))
         await st
         if not valid:
@@ -184,6 +193,7 @@ async def main():
     dp.include_router(admin_router)
     dp.include_router(store_router)
     dp.include_router(ads_router)
+    dp.include_router(verify_router)
     dp.include_router(fsub_admin_router)
     dp.include_router(links_router)
     dp.include_router(fsub_router)
