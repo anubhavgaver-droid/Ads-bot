@@ -70,11 +70,12 @@ class Form(StatesGroup):
     value = State()
 
 
-NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes"}
+NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes", "autodel_minutes"}
 LABELS = {
     "zone_id": "Monetag Zone ID", "sdk_url": "Monetag SDK URL",
     "reward": "Reward per ad (coins)", "cooldown": "Cooldown (seconds)",
     "daily_bonus": "Daily bonus (coins)", "verify_minutes": "Verify validity (minutes)",
+    "autodel_minutes": "Auto delete time in minutes (0 = OFF)",
     "verify_tag": "Verification tag (HTML meta tag, or '-' to clear)",
     "welcome": "Welcome text (HTML ok, use {name})",
 }
@@ -93,12 +94,19 @@ def chan(k):
     return "✅" if db.get(k) else "❌"
 
 
+def autodel_label():
+    m = db.geti("autodel_minutes", 0)
+    return "OFF ❌" if m <= 0 else f"{m}m"
+
+
 def panel():
     rows = [
         [b("📊 Stats", "a:stats"), b("📢 Broadcast", "a:bc")],
         [b(f"🗄 DB Channel {chan('db_channel')}", "c:db_channel"),
          b(f"📜 Log Channel {chan('log_channel')}", "c:log_channel")],
         [b("🔗 Links", "a:links"), b("🚫 Ban / Unban", "a:ban")],
+        [b(f"🛡 Protect: {onoff('protect_content')}", "t:protect_content"),
+         b(f"⏳ Auto Delete: {autodel_label()}", "s:autodel_minutes")],
         [b(f"🔐 File Verify (Ad): {onoff('verify_enabled')}", "t:verify_enabled")],
         [b(f"🎮 Rewards / Coins: {onoff('ads_enabled')}", "t:ads_enabled")],
         [b(f"📲 In-App Ads: {onoff('inapp_enabled')}", "t:inapp_enabled")],
@@ -107,7 +115,7 @@ def panel():
          b("🏷 Verify Tag", "s:verify_tag")],
         [b(f"💰 Reward ({db.get('reward')})", "s:reward"), b(f"⏱ Cooldown ({db.get('cooldown')}s)", "s:cooldown")],
         [b(f"🎁 Daily ({db.get('daily_bonus')})", "s:daily_bonus"), b("📝 Welcome Text", "s:welcome")],
-        [b("🔄 Restart Bot", "a:restart")],
+        [b("📢 Force Sub", "fs:menu"), b("🔄 Restart Bot", "a:restart")],
     ]
     if config.WEBAPP_URL and db.get("ads_enabled") == "1":
         rows.append([InlineKeyboardButton(text="🌐 Open Mini App", web_app=WebAppInfo(url=config.WEBAPP_URL))])
@@ -120,6 +128,7 @@ def panel_text():
             f"🆔 Zone: <code>{html.escape(zone)}</code>\n"
             f"🗄 DB channel: <code>{db.get('db_channel') or 'not set'}</code>\n"
             f"📜 Log channel: <code>{db.get('log_channel') or 'not set'}</code>\n\n"
+            f"🛡 Protect: {onoff('protect_content')} · ⏳ Auto delete: {autodel_label()}\n\n"
             f"Commands: /genlink · /batch · /custom_batch")
 
 
@@ -148,7 +157,7 @@ async def toggle(c: CallbackQuery):
 async def stats(c: CallbackQuery):
     s = await db.stats()
     t = (f"📊 <b>Stats</b>\n\n👥 Users: <b>{s['users']}</b> (+{s['new24']} in 24h)\n"
-         f"🔗 Links: <b>{s['links']}</b>\n📺 Ads watched: <b>{s['ads']}</b>\n"
+         f"🔗 Links: <b>{s['links']}</b> · 📢 Force-sub: <b>{s['fsub']}</b>\n📺 Ads watched: <b>{s['ads']}</b>\n"
          f"🪙 Coins given: <b>{s['coins']}</b>\n🚫 Banned: <b>{s['banned']}</b>")
     await c.message.edit_text(t, reply_markup=InlineKeyboardMarkup(
         inline_keyboard=[[b("🔄 Refresh", "a:stats"), b("⬅️ Back", "a:home")]]))

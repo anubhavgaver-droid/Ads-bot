@@ -2,14 +2,16 @@
 import asyncio
 import html
 import logging
+import platform
 import time
 
-from aiogram import Bot, Dispatcher, Router
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram import __version__ as AIOGRAM_VERSION
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import (BotCommand, BotCommandScopeChat, InlineKeyboardButton,
+from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, MenuButtonDefault, MenuButtonWebApp,
                            Message, WebAppInfo)
 from aiohttp import web
@@ -17,7 +19,8 @@ from aiohttp import web
 import config
 from admin import admin_router, announce_start, log_new_user
 from db import STATE, db, spawn
-from links import deliver, exists, links_router
+from fsub import fsub_admin_router, fsub_router, missing_channels, send_prompt
+from links import autodelete_loop, exists, links_router, proceed
 from web import keepalive, make_app
 
 logging.basicConfig(level=logging.INFO)
@@ -34,6 +37,60 @@ def app_kb():
         InlineKeyboardButton(text="🚀 Open App", web_app=WebAppInfo(url=config.WEBAPP_URL))]])
 
 
+def welcome_text(first_name):
+    return db.get("welcome").replace("{name}", html.escape(first_name or "User"))
+
+
+def home_kb():
+    rows = [[InlineKeyboardButton(text="ℹ️ About", callback_data="u:about"),
+             InlineKeyboardButton(text="✨ Features", callback_data="u:features")]]
+    if config.WEBAPP_URL and db.get("ads_enabled") == "1":
+        rows.append([InlineKeyboardButton(text="🚀 Open App", web_app=WebAppInfo(url=config.WEBAPP_URL))])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+BACK_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Back", callback_data="u:home")]])
+
+
+def about_text():
+    return (f"ℹ️ <b>About</b>\n\n"
+            f"🤖 Bot: @{STATE['bot']}\n"
+            f"📦 Version: <code>v{config.VERSION}</code>\n"
+            f"🐍 Python: <code>{platform.python_version()}</code>\n"
+            f"🍃 MongoDB: <code>{STATE.get('mongo', '?')}</code>\n"
+            f"⚙️ aiogram: <code>{AIOGRAM_VERSION}</code>")
+
+
+FEATURES_TEXT = (
+    "✨ <b>Features</b>\n\n"
+    "🔗 <b>Gen Link</b> — one link for a single file\n"
+    "📦 <b>Batch</b> — one link for a whole range of channel posts\n"
+    "🗂 <b>Custom Batch</b> — pick any files, get one link\n"
+    "🛡 <b>Protect content</b> — no forwarding / saving (optional)\n"
+    "⏳ <b>Auto delete</b> — files vanish after a set time (optional)\n"
+    "❌ <b>Cancel</b> — stop a delivery anytime\n"
+    "📢 <b>Force Subscribe</b> — join channels first (normal or request)\n\n"
+    "🚧 <i>New &amp; more features coming soon…</i>")
+
+
+@user_router.callback_query(F.data == "u:home")
+async def cb_home(c: CallbackQuery):
+    await c.message.edit_text(welcome_text(c.from_user.first_name), reply_markup=home_kb())
+    await c.answer()
+
+
+@user_router.callback_query(F.data == "u:about")
+async def cb_about(c: CallbackQuery):
+    await c.message.edit_text(about_text(), reply_markup=BACK_KB)
+    await c.answer()
+
+
+@user_router.callback_query(F.data == "u:features")
+async def cb_features(c: CallbackQuery):
+    await c.message.edit_text(FEATURES_TEXT, reply_markup=BACK_KB)
+    await c.answer()
+
+
 @user_router.message(CommandStart())
 async def start(m: Message, command: CommandObject, bot: Bot):
     row, is_new = await db.upsert({"id": m.from_user.id, "first_name": m.from_user.first_name,
@@ -48,20 +105,14 @@ async def start(m: Message, command: CommandObject, bot: Bot):
         if not await exists(arg):
             await m.answer("❌ This link is invalid or has been removed.")
             return
-        gate_off = (db.get("verify_enabled") != "1" or not db.get("zone_id") or not config.WEBAPP_URL)
-        if gate_off or row.get("verified_until", 0) > time.time():
-            await deliver(bot, m.chat.id, arg)
+        missing = await missing_channels(bot, m.from_user.id)  # force subscribe
+        if missing:
+            await send_prompt(bot, m.chat.id, missing, arg)
             return
-        mins = db.geti("verify_minutes", 30)
-        url = config.WEBAPP_URL.rstrip("/") + "/?verify=" + arg
-        kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="✅ Click to Verify", web_app=WebAppInfo(url=url))]])
-        await m.answer(f"🔒 Verify once to unlock your files.\n"
-                       f"After verification you get free access for <b>{mins} minutes</b>.", reply_markup=kb)
+        await proceed(bot, m.from_user.id, arg)  # ad verification -> delivery
         return
 
-    text = db.get("welcome").replace("{name}", html.escape(m.from_user.first_name or "User"))
-    await m.answer(text, reply_markup=app_kb())
+    await m.answer(welcome_text(m.from_user.first_name), reply_markup=home_kb())
 
 
 @user_router.message(Command("app"))
@@ -110,7 +161,9 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     # order matters: admin panel first, then link commands, then normal users
     dp.include_router(admin_router)
+    dp.include_router(fsub_admin_router)
     dp.include_router(links_router)
+    dp.include_router(fsub_router)
     dp.include_router(user_router)
 
     STATE["obj"] = bot
@@ -119,6 +172,7 @@ async def main():
     await setup_commands(bot)
 
     spawn(keepalive())
+    spawn(autodelete_loop(bot))
     spawn(announce_start(bot))
     log.info("Bot @%s started (v%s)", STATE["bot"], config.VERSION)
     await dp.start_polling(bot)

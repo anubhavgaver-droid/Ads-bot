@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.6
+- Force Subscribe (fsub.py): users must join channels before they get files; up to 10 channels (hard limit)
+- Two modes per channel: Normal (must join) and Request (must send join request - bot records and checks it, approval not needed)
+- Prompt with a Join/Request button per missing channel + "I have joined - Click" button (re-checks, then continues)
+- Admin panel: Force Sub menu - add by forwarding a channel post/ID, switch Normal <-> Request, remove
+- MongoDB: new collections fsub (channels) and fsub_req (join requests); all channels are checked in parallel (fast)
+- Flow on a link: force-sub check -> ad verification -> delivery
+
+## v1.5
+- Delivery shows "Please wait..." with a Cancel button; delivery can be stopped midway (progress shown for big batches)
+- Protect content ON/OFF (blocks forwarding/saving) - panel button
+- Auto delete delivered files after N minutes (0 = OFF) - panel button; survives restarts (stored in MongoDB)
+- New file-store home page with About (bot, version, Python, MongoDB, aiogram) and Features buttons
+- Old default welcome text is upgraded automatically (custom texts untouched)
+
 ## v1.4 - File Store bot
 - Code split into: bot.py (entry), config.py, db.py (all DB + variables), links.py (link commands), admin.py (panel), web.py (server)
 - /genlink: single link for any message (file, text, link...), saved into the DB channel

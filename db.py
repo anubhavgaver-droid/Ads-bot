@@ -30,19 +30,30 @@ def spawn(coro):
 class DB:
     def __init__(self):
         self.client = None
-        self.users = self.links = self.settings = None
+        self.users = self.links = self.settings = self.deletes = None
+        self.fsub = self.fsub_req = None
         self.cache = {}  # settings cache -> sync reads are instant
 
     async def init(self, uri, name):
         self.client = AsyncIOMotorClient(uri, serverSelectionTimeoutMS=15000)
         d = self.client[name]
-        self.users, self.links, self.settings = d.users, d.links, d.settings
+        self.users, self.links, self.settings, self.deletes = d.users, d.links, d.settings, d.deletes
+        self.fsub, self.fsub_req = d.fsub, d.fsub_req  # force-sub channels / join requests
         await self.client.admin.command("ping")
         await self.links.create_index("created")
+        await self.deletes.create_index("at")
+        await self.fsub_req.create_index("chat")
         for k, v in config.DEFAULTS.items():
             await self.settings.update_one({"_id": k}, {"$setOnInsert": {"v": str(v)}}, upsert=True)
         async for s in self.settings.find():
             self.cache[s["_id"]] = s["v"]
+        # upgrade old default welcome text (custom texts stay untouched)
+        if self.cache.get("welcome") in config.OLD_WELCOMES:
+            await self.set("welcome", config.DEFAULTS["welcome"])
+        try:
+            STATE["mongo"] = (await self.client.server_info()).get("version", "?")
+        except Exception:
+            STATE["mongo"] = "?"
 
     # ---------- settings ----------
     def get(self, k):
@@ -86,6 +97,7 @@ class DB:
             "new24": await self.users.count_documents({"joined": {"$gt": day}}),
             "banned": await self.users.count_documents({"banned": 1}),
             "links": await self.links.count_documents({}),
+            "fsub": await self.fsub.count_documents({}),
             "ads": a.get("ads", 0), "coins": a.get("coins", 0),
         }
 

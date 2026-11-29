@@ -20,7 +20,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, Teleg
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
 import config
 from db import STATE, db
@@ -102,44 +102,156 @@ async def exists(payload: str) -> bool:
     return payload.startswith("g_") and await db.links.count_documents({"_id": payload[2:]}, limit=1) > 0
 
 
-async def _copy(bot: Bot, uid: int, chat, mid: int) -> bool:
+CANCELS = {}  # token -> (user id, asyncio.Event)
+
+
+async def _copy(bot: Bot, uid: int, chat, mid: int, protect: bool):
+    """Copy one message to the user. Returns the new message id, or None if skipped."""
     for _ in range(3):
         try:
-            await bot.copy_message(uid, chat, mid)
-            return True
+            r = await bot.copy_message(uid, chat, mid, protect_content=protect)
+            return r.message_id
         except TelegramRetryAfter as e:
             await asyncio.sleep(e.retry_after + 1)
         except TelegramForbiddenError:
             raise
         except TelegramBadRequest:
-            return False  # deleted / not accessible -> skip
+            return None  # deleted / not accessible -> skip
         except Exception:
-            return False
-    return False
+            return None
+    return None
+
+
+async def schedule_delete(uid: int, ids: list):
+    mins = db.geti("autodel_minutes", 0)
+    if mins <= 0 or not ids:
+        return
+    at = int(time.time()) + mins * 60
+    await db.deletes.insert_many(
+        [{"chat": uid, "ids": ids[i:i + 100], "at": at} for i in range(0, len(ids), 100)])
+
+
+async def autodelete_loop(bot: Bot):
+    """Background worker: deletes delivered files when their time is up (survives restarts)."""
+    while True:
+        await asyncio.sleep(15)
+        try:
+            now = int(time.time())
+            async for d in db.deletes.find({"at": {"$lte": now}}).limit(50):
+                try:
+                    await bot.delete_messages(d["chat"], d["ids"])
+                except Exception:
+                    pass
+                await db.deletes.delete_one({"_id": d["_id"]})
+        except Exception as e:
+            log.warning("autodelete: %s", e)
 
 
 async def deliver(bot: Bot, uid: int, payload: str) -> int:
-    """Send all files of a link to the user. Returns how many were sent."""
+    """Send all files of a link to the user (with Cancel button). Returns how many were sent."""
     if not payload.startswith("g_"):
         return 0
     d = await db.links.find_one_and_update({"_id": payload[2:]}, {"$inc": {"views": 1}})
     if not d:
         return 0
-    ids = d["ids"] if "ids" in d else range(d["first"], d["last"] + 1)
-    sent = 0
-    for mid in ids:
+    ids = list(d["ids"]) if "ids" in d else range(d["first"], d["last"] + 1)
+    total = len(ids)
+
+    tok = secrets.token_hex(4)
+    ev = asyncio.Event()
+    CANCELS[tok] = (uid, ev)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="❌ Cancel", callback_data=f"x:{tok}")]])
+    wait = None
+    try:
+        wait = await bot.send_message(uid, "⏳ <b>Please wait…</b>\nYour files are being delivered.", reply_markup=kb)
+    except TelegramForbiddenError:
+        CANCELS.pop(tok, None)
+        return 0
+    except Exception:
+        pass
+
+    protect = db.get("protect_content") == "1"
+    sent_ids = []
+    last_edit = time.monotonic()
+    try:
+        for i, mid in enumerate(ids, 1):
+            if ev.is_set():
+                break
+            try:
+                new_id = await _copy(bot, uid, d["chat"], mid, protect)
+                if new_id:
+                    sent_ids.append(new_id)
+            except TelegramForbiddenError:
+                break  # user blocked the bot
+            if wait and total > 10 and time.monotonic() - last_edit > 3:
+                last_edit = time.monotonic()
+                try:
+                    await bot.edit_message_text(
+                        f"⏳ <b>Please wait…</b>\nSending {i}/{total}",
+                        chat_id=uid, message_id=wait.message_id, reply_markup=kb)
+                except Exception:
+                    pass
+            await asyncio.sleep(0.04)
+    finally:
+        CANCELS.pop(tok, None)
+
+    cancelled = ev.is_set()
+    if wait:
         try:
-            if await _copy(bot, uid, d["chat"], mid):
-                sent += 1
-        except TelegramForbiddenError:
-            break  # user blocked the bot
-        await asyncio.sleep(0.04)
-    if not sent:
+            if cancelled:
+                await bot.edit_message_text(f"⏹ <b>Delivery cancelled</b> · {len(sent_ids)} file(s) sent.",
+                                            chat_id=uid, message_id=wait.message_id)
+            else:
+                await bot.delete_message(uid, wait.message_id)
+        except Exception:
+            pass
+
+    if not sent_ids and not cancelled:
         try:
             await bot.send_message(uid, "⚠️ Files are unavailable right now (removed or bot lost access).")
         except Exception:
             pass
-    return sent
+        return 0
+
+    mins = db.geti("autodel_minutes", 0)
+    if mins > 0 and sent_ids:
+        to_delete = list(sent_ids)
+        try:
+            note = await bot.send_message(
+                uid, f"⏳ These files will be <b>deleted in {mins} min</b>. Save them elsewhere before that!")
+            to_delete.append(note.message_id)
+        except Exception:
+            pass
+        await schedule_delete(uid, to_delete)
+    return len(sent_ids)
+
+
+async def proceed(bot: Bot, uid: int, payload: str):
+    """Ad-verification gate, then delivery (called after the force-sub check passed)."""
+    row = await db.users.find_one({"_id": uid}) or {}
+    if row.get("banned"):
+        return
+    gate_off = (db.get("verify_enabled") != "1" or not db.get("zone_id") or not config.WEBAPP_URL)
+    if gate_off or row.get("verified_until", 0) > time.time():
+        await deliver(bot, uid, payload)
+        return
+    mins = db.geti("verify_minutes", 30)
+    url = config.WEBAPP_URL.rstrip("/") + "/?verify=" + payload
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Click to Verify", web_app=WebAppInfo(url=url))]])
+    await bot.send_message(uid, f"🔒 Verify once to unlock your files.\n"
+                                f"After verification you get free access for <b>{mins} minutes</b>.",
+                           reply_markup=kb)
+
+
+@links_router.callback_query(F.data.startswith("x:"))
+async def cancel_delivery(c: CallbackQuery):
+    item = CANCELS.get(c.data[2:])
+    if item and item[0] == c.from_user.id:
+        item[1].set()
+        await c.answer("Cancelling…")
+    else:
+        await c.answer("Already finished.")
 
 
 # ======================= /genlink =======================

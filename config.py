@@ -1,7 +1,7 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "1.4"
+VERSION = "1.6"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -13,6 +13,7 @@ MONGO_URI = os.getenv("MONGO_URI", "")
 DB_NAME = os.getenv("DB_NAME", "monetag_bot")
 
 MAX_BATCH = int(os.getenv("MAX_BATCH", "5000"))   # max messages in one /batch range
+FSUB_MAX = 10   # max force-subscribe channels (hard limit)
 
 # ---------- AUTO ----------
 PORT = int(os.getenv("PORT", "10000"))
@@ -32,7 +33,15 @@ DEFAULTS = {
     "db_channel": "",          # channel id where files are stored (set from /admin)
     "log_channel": "",         # channel id for #new_user / #restart logs (set from /admin)
     "restart_by": "",          # internal
+    "protect_content": "0",    # 1 = users cannot forward/save delivered files
+    "autodel_minutes": "0",    # delete delivered files after N minutes (0 = OFF)
     "verify_minutes": "30",    # after one ad, file access stays unlocked this long
     "verify_tag": "",          # Monetag verification meta tag (if asked)
-    "welcome": "👋 Welcome <b>{name}</b>!\n\nOpen a file link to get your files.",
+    "welcome": "👋 Hello <b>{name}</b>!\n\nI'm a <b>File Store Bot</b> — I keep files safe and share them through special links.\n\nOpen a file link to get your files.",
 }
+
+# Older default welcome texts -> auto-upgraded to the new one (custom texts are never touched)
+OLD_WELCOMES = [
+    "👋 Welcome <b>{name}</b>!\n\nOpen the app, watch short ads and collect coins daily 🪙",
+    "👋 Welcome <b>{name}</b>!\n\nOpen a file link to get your files.",
+]
