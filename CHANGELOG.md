@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.7
+- Project renamed: File Store Bot (folder file_store_bot, zip file_store_bot_vX.Y.zip)
+- Home page: ⚙️ Settings button visible only to owners/admins
+- Multiple admins: owners (env OWNER_IDS / ADMIN_IDS) can add/remove admins from Settings -> Admins; admins have the same permissions as owners
+- Panels separated: Settings hub -> 📁 File Store (DB/log channel, force sub, links, protect, auto delete, welcome) and 📺 Ads (Monetag zone, verify, rewards, in-app)
+- Code split: admin.py (hub + shared settings engine), store_panel.py, ads_panel.py, ui.py (helpers + live admin filter)
+- README added with files list and Render variables
+
 ## v1.6
 - Force Subscribe (fsub.py): users must join channels before they get files; up to 10 channels (hard limit)
 - Two modes per channel: Normal (must join) and Request (must send join request - bot records and checks it, approval not needed)

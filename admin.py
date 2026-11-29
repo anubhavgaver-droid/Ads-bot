@@ -1,4 +1,11 @@
-"""Admin panel (/admin): everything is managed with buttons."""
+"""⚙️ Settings hub (owners + admins).
+
+Hub  -> 📁 File Store (store_panel.py) · 📺 Ads (ads_panel.py) · 👥 Admins · 📊 Stats ·
+        📢 Broadcast · 🚫 Ban · 🔄 Restart
+This file also holds the shared "settings engine" used by both panels
+(toggle / text-or-number input / channel picker) and the log-channel helpers.
+Callback data:  t:<key>:<panel>  s:<key>:<panel>  c:<key>:<panel>   (panel = a | sp | ap)
+"""
 import asyncio
 import html
 import logging
@@ -11,17 +18,20 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import (CallbackQuery, InlineKeyboardButton,
-                           InlineKeyboardMarkup, Message, WebAppInfo)
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 import config
+from ads_panel import ads_view
 from db import STATE, db, spawn
+from links import not_cmd
+from store_panel import store_view
+from ui import admin_filter, b, clear_admin_commands, set_admin_commands
 
 log = logging.getLogger("admin")
 
 admin_router = Router()
-admin_router.message.filter(F.from_user.id.in_(config.ADMIN_IDS))
-admin_router.callback_query.filter(F.from_user.id.in_(config.ADMIN_IDS))
+admin_router.message.filter(admin_filter)
+admin_router.callback_query.filter(admin_filter)
 
 
 # ======================= log channel =======================
@@ -50,7 +60,7 @@ async def log_new_user(bot: Bot, u):
 
 
 async def announce_start(bot: Bot):
-    """Runs on every start/deploy/restart."""
+    """Runs on every start / deploy / restart."""
     await send_log(
         bot,
         f"#restart ♻️ <b>Bot started / deployed</b>\n"
@@ -65,9 +75,13 @@ async def announce_start(bot: Bot):
             pass
 
 
-# ======================= panel =======================
+# ======================= hub =======================
 class Form(StatesGroup):
     value = State()
+
+
+class AdminForm(StatesGroup):
+    add = State()
 
 
 NUMERIC = {"reward", "cooldown", "daily_bonus", "verify_minutes", "autodel_minutes"}
@@ -82,123 +96,196 @@ LABELS = {
 CHANNELS = {"db_channel": "🗄 DB Channel", "log_channel": "📜 Log Channel"}
 
 
-def b(text, data):
-    return InlineKeyboardButton(text=text, callback_data=data)
+def hub_view():
+    text = f"⚙️ <b>Settings</b> · v{config.VERSION}\n\nChoose a section 👇"
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [b("📁 File Store", "sp:home"), b("📺 Ads", "ap:home")],
+        [b("👥 Admins", "ad:menu"), b("📊 Stats", "a:stats")],
+        [b("📢 Broadcast", "a:bc"), b("🚫 Ban / Unban", "a:ban")],
+        [b("🔄 Restart Bot", "a:restart")],
+        [b("⬅️ Back", "u:home")],
+    ])
+    return text, kb
 
 
-def onoff(k):
-    return "ON ✅" if db.get(k) == "1" else "OFF ❌"
+VIEWS = {"a": hub_view, "sp": store_view, "ap": ads_view}
 
 
-def chan(k):
-    return "✅" if db.get(k) else "❌"
+def view_for(panel: str):
+    return VIEWS.get(panel, hub_view)()
 
 
-def autodel_label():
-    m = db.geti("autodel_minutes", 0)
-    return "OFF ❌" if m <= 0 else f"{m}m"
+async def show(c: CallbackQuery, text: str, kb):
+    try:
+        await c.message.edit_text(text, reply_markup=kb)
+    except Exception:
+        pass  # "message is not modified"
 
 
-def panel():
-    rows = [
-        [b("📊 Stats", "a:stats"), b("📢 Broadcast", "a:bc")],
-        [b(f"🗄 DB Channel {chan('db_channel')}", "c:db_channel"),
-         b(f"📜 Log Channel {chan('log_channel')}", "c:log_channel")],
-        [b("🔗 Links", "a:links"), b("🚫 Ban / Unban", "a:ban")],
-        [b(f"🛡 Protect: {onoff('protect_content')}", "t:protect_content"),
-         b(f"⏳ Auto Delete: {autodel_label()}", "s:autodel_minutes")],
-        [b(f"🔐 File Verify (Ad): {onoff('verify_enabled')}", "t:verify_enabled")],
-        [b(f"🎮 Rewards / Coins: {onoff('ads_enabled')}", "t:ads_enabled")],
-        [b(f"📲 In-App Ads: {onoff('inapp_enabled')}", "t:inapp_enabled")],
-        [b("🆔 Zone ID", "s:zone_id"), b("🔗 SDK URL", "s:sdk_url")],
-        [b(f"⏳ Unlock Time ({db.get('verify_minutes')}m)", "s:verify_minutes"),
-         b("🏷 Verify Tag", "s:verify_tag")],
-        [b(f"💰 Reward ({db.get('reward')})", "s:reward"), b(f"⏱ Cooldown ({db.get('cooldown')}s)", "s:cooldown")],
-        [b(f"🎁 Daily ({db.get('daily_bonus')})", "s:daily_bonus"), b("📝 Welcome Text", "s:welcome")],
-        [b("📢 Force Sub", "fs:menu"), b("🔄 Restart Bot", "a:restart")],
-    ]
-    if config.WEBAPP_URL and db.get("ads_enabled") == "1":
-        rows.append([InlineKeyboardButton(text="🌐 Open Mini App", web_app=WebAppInfo(url=config.WEBAPP_URL))])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def panel_text():
-    zone = db.get("zone_id") or "❗ not set"
-    return (f"⚙️ <b>Admin Panel</b> · v{config.VERSION}\n\n"
-            f"🆔 Zone: <code>{html.escape(zone)}</code>\n"
-            f"🗄 DB channel: <code>{db.get('db_channel') or 'not set'}</code>\n"
-            f"📜 Log channel: <code>{db.get('log_channel') or 'not set'}</code>\n\n"
-            f"🛡 Protect: {onoff('protect_content')} · ⏳ Auto delete: {autodel_label()}\n\n"
-            f"Commands: /genlink · /batch · /custom_batch")
-
-
-@admin_router.message(Command("admin"))
-async def admin_cmd(m: Message, state: FSMContext):
+@admin_router.message(Command("admin", "settings"))
+async def settings_cmd(m: Message, state: FSMContext):
     await state.clear()
-    await m.answer(panel_text(), reply_markup=panel())
+    text, kb = hub_view()
+    await m.answer(text, reply_markup=kb)
 
 
 @admin_router.callback_query(F.data == "a:home")
 async def home(c: CallbackQuery, state: FSMContext):
     await state.clear()
-    await c.message.edit_text(panel_text(), reply_markup=panel())
+    text, kb = hub_view()
+    await show(c, text, kb)
     await c.answer()
 
 
+# ======================= settings engine =======================
 @admin_router.callback_query(F.data.startswith("t:"))
 async def toggle(c: CallbackQuery):
-    k = c.data[2:]
+    _, k, p = c.data.split(":")
     await db.set(k, "0" if db.get(k) == "1" else "1")
-    await c.message.edit_reply_markup(reply_markup=panel())
+    text, kb = view_for(p)
+    await show(c, text, kb)
     await c.answer("Updated ✅")
 
 
+@admin_router.callback_query(F.data.startswith("s:"))
+async def ask_setting(c: CallbackQuery, state: FSMContext):
+    _, k, p = c.data.split(":")
+    await state.set_state(Form.value)
+    await state.update_data(kind="set", key=k, back=p)
+    cur = html.escape(db.get(k)) or "—"
+    await show(c, f"✏️ Send new value for <b>{LABELS[k]}</b>\n\nCurrent:\n<code>{cur}</code>",
+               InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", f"{p}:home")]]))
+    await c.answer()
+
+
+@admin_router.callback_query(F.data.startswith("c:"))
+async def ask_channel(c: CallbackQuery, state: FSMContext):
+    _, k, p = c.data.split(":")
+    await state.set_state(Form.value)
+    await state.update_data(kind="chan", key=k, back=p)
+    await show(
+        c,
+        f"{CHANNELS[k]}\n\nCurrent: <code>{db.get(k) or 'not set'}</code>\n\n"
+        "Add the bot as <b>admin</b> in the channel, then <b>forward any message</b> from that channel here "
+        "(or send its ID like <code>-100123…</code>).\nSend <code>-</code> to remove.",
+        InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", f"{p}:home")]]))
+    await c.answer()
+
+
+@admin_router.message(Form.value, not_cmd)
+async def got_value(m: Message, state: FSMContext, bot: Bot):
+    d = await state.get_data()
+    kind, back = d.get("kind"), d.get("back", "a")
+    await state.clear()
+    cancel_kb = None
+
+    if kind == "set":
+        k, v = d["key"], (m.text or "").strip()
+        if k in NUMERIC and not v.isdigit():
+            text, kb = view_for(back)
+            await m.answer("❌ Numbers only.\n\n" + text, reply_markup=kb)
+            return
+        if k == "verify_tag" and v == "-":
+            v = ""
+        await db.set(k, v)
+        text, kb = view_for(back)
+        await m.answer("✅ Saved.\n\n" + text, reply_markup=kb)
+
+    elif kind == "chan":
+        k, v = d["key"], (m.text or "").strip()
+        if v == "-":
+            await db.set(k, "")
+            text, kb = view_for(back)
+            await m.answer(f"✅ {CHANNELS[k]} removed.\n\n" + text, reply_markup=kb)
+            return
+        cid = None
+        o = m.forward_origin
+        if o is not None and getattr(o, "type", None) == "channel":
+            cid = o.chat.id
+        elif re.fullmatch(r"-?\d+", v):
+            cid = int(v)
+        text, kb = view_for(back)
+        if cid is None:
+            await m.answer("❌ Forward a message from the channel, or send its ID.\n\n" + text, reply_markup=kb)
+            return
+        try:
+            me = await bot.get_chat_member(cid, bot.id)
+            if me.status not in ("administrator", "creator"):
+                raise ValueError("not admin")
+            chat = await bot.get_chat(cid)
+        except Exception:
+            await m.answer("❌ Bot is not admin in that channel (or the ID is wrong). "
+                           "Add the bot as admin and try again.\n\n" + text, reply_markup=kb)
+            return
+        await db.set(k, cid)
+        if k == "log_channel":
+            await send_log(bot, "✅ #log_channel connected")
+        text, kb = view_for(back)
+        await m.answer(f"✅ {CHANNELS[k]} set: <b>{html.escape(chat.title or str(cid))}</b>\n\n" + text,
+                       reply_markup=kb)
+
+    elif kind == "ban":
+        t = (m.text or "").strip()
+        u = await db.users.find_one({"_id": int(t)}) if t.isdigit() else None
+        text, kb = hub_view()
+        if not u:
+            await m.answer("❌ User not found.\n\n" + text, reply_markup=kb)
+            return
+        new = 0 if u.get("banned") else 1
+        await db.users.update_one({"_id": u["_id"]}, {"$set": {"banned": new}})
+        st = "BANNED 🚫" if new else "UNBANNED ✅"
+        await m.answer(f"User <code>{t}</code> is now {st}\n\n" + text, reply_markup=kb)
+
+    elif kind == "bc":
+        ids = await db.all_ids()
+        note = await m.answer(f"📢 Sending to {len(ids)} users…")
+        ok = fail = 0
+        for uid in ids:
+            try:
+                await m.copy_to(uid)
+                ok += 1
+            except Exception:
+                fail += 1
+            await asyncio.sleep(0.05)
+        text, kb = hub_view()
+        await note.edit_text(f"✅ Broadcast done · Sent: {ok} · Failed: {fail}\n\n" + text, reply_markup=kb)
+
+
+# ======================= stats / broadcast / ban =======================
 @admin_router.callback_query(F.data == "a:stats")
 async def stats(c: CallbackQuery):
     s = await db.stats()
-    t = (f"📊 <b>Stats</b>\n\n👥 Users: <b>{s['users']}</b> (+{s['new24']} in 24h)\n"
-         f"🔗 Links: <b>{s['links']}</b> · 📢 Force-sub: <b>{s['fsub']}</b>\n📺 Ads watched: <b>{s['ads']}</b>\n"
-         f"🪙 Coins given: <b>{s['coins']}</b>\n🚫 Banned: <b>{s['banned']}</b>")
-    await c.message.edit_text(t, reply_markup=InlineKeyboardMarkup(
-        inline_keyboard=[[b("🔄 Refresh", "a:stats"), b("⬅️ Back", "a:home")]]))
+    t = (f"📊 <b>Stats</b>\n\n"
+         f"👥 Users: <b>{s['users']}</b> (+{s['new24']} in 24h)\n"
+         f"🔗 Links: <b>{s['links']}</b> · 📢 Force-sub: <b>{s['fsub']}</b>\n"
+         f"📺 Ads watched: <b>{s['ads']}</b> · 🪙 Coins: <b>{s['coins']}</b>\n"
+         f"🚫 Banned: <b>{s['banned']}</b> · 👥 Admins: <b>{len(db.admin_ids)}</b>")
+    await show(c, t, InlineKeyboardMarkup(inline_keyboard=[[b("🔄 Refresh", "a:stats"), b("⬅️ Back", "a:home")]]))
     await c.answer()
 
 
-# ---------- links list ----------
-async def links_view():
-    docs = await db.links.find().sort("created", -1).to_list(8)
-    if not docs:
-        return ("🔗 <b>Links</b>\n\nNo links yet. Use /genlink, /batch or /custom_batch.",
-                InlineKeyboardMarkup(inline_keyboard=[[b("⬅️ Back", "a:home")]]))
-    lines = []
-    for d in docs:
-        n = len(d["ids"]) if "ids" in d else d["last"] - d["first"] + 1
-        lines.append(f"• <code>{d['_id']}</code> · {d['kind']} · {n} · 👁 {d.get('views', 0)}\n"
-                     f"  https://t.me/{STATE['bot']}?start=g_{d['_id']}")
-    rows = [[b(f"🗑 {d['_id']}", f"d:{d['_id']}")] for d in docs]
-    rows.append([b("⬅️ Back", "a:home")])
-    return "🔗 <b>Latest links</b> (tap 🗑 to delete)\n\n" + "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-@admin_router.callback_query(F.data == "a:links")
-async def links_list(c: CallbackQuery):
-    text, kb = await links_view()
-    await c.message.edit_text(text, reply_markup=kb, disable_web_page_preview=True)
+@admin_router.callback_query(F.data == "a:bc")
+async def ask_bc(c: CallbackQuery, state: FSMContext):
+    await state.set_state(Form.value)
+    await state.update_data(kind="bc", back="a")
+    await show(c, "📢 Send the message to broadcast (text / photo / anything).",
+               InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", "a:home")]]))
     await c.answer()
 
 
-@admin_router.callback_query(F.data.startswith("d:"))
-async def link_del(c: CallbackQuery):
-    await db.links.delete_one({"_id": c.data[2:]})
-    text, kb = await links_view()
-    await c.message.edit_text(text, reply_markup=kb, disable_web_page_preview=True)
-    await c.answer("Deleted ✅")
+@admin_router.callback_query(F.data == "a:ban")
+async def ask_ban(c: CallbackQuery, state: FSMContext):
+    await state.set_state(Form.value)
+    await state.update_data(kind="ban", back="a")
+    await show(c, "🚫 Send the user ID to ban / unban (toggle).",
+               InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", "a:home")]]))
+    await c.answer()
 
 
-# ---------- restart ----------
+# ======================= restart =======================
 @admin_router.callback_query(F.data == "a:restart")
 async def restart_ask(c: CallbackQuery):
-    await c.message.edit_text("🔄 Restart the bot now?", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+    await show(c, "🔄 Restart the bot now?", InlineKeyboardMarkup(inline_keyboard=[
         [b("✅ Yes, restart", "a:restart_yes"), b("❌ No", "a:home")]]))
     await c.answer()
 
@@ -214,122 +301,87 @@ async def _restart():
 @admin_router.callback_query(F.data == "a:restart_yes")
 async def restart_yes(c: CallbackQuery, bot: Bot):
     await db.set("restart_by", c.from_user.id)
-    await c.message.edit_text("🔄 Restarting… back in a few seconds.")
+    await show(c, "🔄 Restarting… back in a few seconds.", None)
     await c.answer()
     await send_log(bot, f"#restart 🔄 Manual restart by <code>{c.from_user.id}</code>")
     spawn(_restart())
 
 
-# ---------- input flows ----------
-back_kb = InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", "a:home")]])
+# ======================= admins (same permissions as the owner) =======================
+MAX_ADMINS = 50
 
 
-@admin_router.callback_query(F.data.startswith("s:"))
-async def ask_setting(c: CallbackQuery, state: FSMContext):
-    k = c.data[2:]
-    await state.set_state(Form.value)
-    await state.update_data(kind="set", key=k)
-    cur = html.escape(db.get(k)) or "—"
-    await c.message.edit_text(f"✏️ Send new value for <b>{LABELS[k]}</b>\n\nCurrent:\n<code>{cur}</code>",
-                              reply_markup=back_kb)
-    await c.answer()
+async def admins_view():
+    docs = await db.admins.find().sort("at", 1).to_list(MAX_ADMINS)
+    ids = [d["_id"] for d in docs]
+    names = {u["_id"]: u.get("name") for u in await db.users.find({"_id": {"$in": ids}}).to_list(len(ids))} if ids else {}
+    lines = ["👑 <b>Owner(s)</b>"] + [f"• <code>{i}</code>" for i in config.OWNER_IDS]
+    lines += ["", "🛡 <b>Admins</b>"]
+    lines += [f"• {html.escape(names.get(i) or '—')} · <code>{i}</code>" for i in ids] or ["— none yet —"]
+    text = ("👥 <b>Admins</b>\n\nAdmins get the same permissions as the owner "
+            "(files, force sub, ads, settings).\n\n" + "\n".join(lines))
+    rows = [[b(f"🗑 {(names.get(i) or str(i))[:20]}", f"ad:del:{i}")] for i in ids]
+    rows.append([b("➕ Add Admin", "ad:add")])
+    rows.append([b("⬅️ Back", "a:home")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-@admin_router.callback_query(F.data.startswith("c:"))
-async def ask_channel(c: CallbackQuery, state: FSMContext):
-    k = c.data[2:]
-    await state.set_state(Form.value)
-    await state.update_data(kind="chan", key=k)
-    await c.message.edit_text(
-        f"{CHANNELS[k]}\n\nCurrent: <code>{db.get(k) or 'not set'}</code>\n\n"
-        "Add the bot as <b>admin</b> in the channel, then <b>forward any message</b> from that channel here "
-        "(or send its ID like <code>-100123…</code>).\nSend <code>-</code> to remove.",
-        reply_markup=back_kb)
-    await c.answer()
-
-
-@admin_router.callback_query(F.data == "a:bc")
-async def ask_bc(c: CallbackQuery, state: FSMContext):
-    await state.set_state(Form.value)
-    await state.update_data(kind="bc")
-    await c.message.edit_text("📢 Send the message to broadcast (text / photo / anything).", reply_markup=back_kb)
-    await c.answer()
-
-
-@admin_router.callback_query(F.data == "a:ban")
-async def ask_ban(c: CallbackQuery, state: FSMContext):
-    await state.set_state(Form.value)
-    await state.update_data(kind="ban")
-    await c.message.edit_text("🚫 Send the user ID to ban / unban (toggle).", reply_markup=back_kb)
-    await c.answer()
-
-
-@admin_router.message(Form.value)
-async def got_value(m: Message, state: FSMContext, bot: Bot):
-    d = await state.get_data()
-    kind = d.get("kind")
+@admin_router.callback_query(F.data == "ad:menu")
+async def admins_menu(c: CallbackQuery, state: FSMContext):
     await state.clear()
+    text, kb = await admins_view()
+    await show(c, text, kb)
+    await c.answer()
 
-    if kind == "set":
-        k, v = d["key"], (m.text or "").strip()
-        if k in NUMERIC and not v.isdigit():
-            await m.answer("❌ Numbers only.", reply_markup=panel())
-            return
-        if k == "verify_tag" and v == "-":
-            v = ""
-        await db.set(k, v)
-        await m.answer("✅ Saved.\n\n" + panel_text(), reply_markup=panel())
 
-    elif kind == "chan":
-        k, v = d["key"], (m.text or "").strip()
-        if v == "-":
-            await db.set(k, "")
-            await m.answer(f"✅ {CHANNELS[k]} removed.\n\n" + panel_text(), reply_markup=panel())
-            return
-        cid = None
-        o = m.forward_origin
-        if o is not None and getattr(o, "type", None) == "channel":
-            cid = o.chat.id
-        elif re.fullmatch(r"-?\d+", v):
-            cid = int(v)
-        if cid is None:
-            await m.answer("❌ Forward a message from the channel, or send its ID.", reply_markup=panel())
-            return
-        try:
-            me = await bot.get_chat_member(cid, bot.id)
-            if me.status not in ("administrator", "creator"):
-                raise ValueError("not admin")
-            chat = await bot.get_chat(cid)
-        except Exception:
-            await m.answer("❌ Bot is not admin in that channel (or the ID is wrong). "
-                           "Add the bot as admin and try again.", reply_markup=panel())
-            return
-        await db.set(k, cid)
-        if k == "log_channel":
-            await send_log(bot, "✅ #log_channel connected")
-        await m.answer(f"✅ {CHANNELS[k]} set: <b>{html.escape(chat.title or str(cid))}</b>\n\n" + panel_text(),
-                       reply_markup=panel())
+@admin_router.callback_query(F.data == "ad:add")
+async def admin_add_ask(c: CallbackQuery, state: FSMContext):
+    if await db.admins.count_documents({}) >= MAX_ADMINS:
+        await c.answer(f"Maximum {MAX_ADMINS} admins.", show_alert=True)
+        return
+    await state.set_state(AdminForm.add)
+    await show(c, "➕ <b>Add admin</b>\n\nSend the user's <b>numeric ID</b> "
+                  "(or forward a message from them).\nThe user should have started the bot.",
+               InlineKeyboardMarkup(inline_keyboard=[[b("❌ Cancel", "ad:menu")]]))
+    await c.answer()
 
-    elif kind == "ban":
-        t = (m.text or "").strip()
-        u = await db.users.find_one({"_id": int(t)}) if t.isdigit() else None
-        if not u:
-            await m.answer("❌ User not found.", reply_markup=panel())
-            return
-        new = 0 if u.get("banned") else 1
-        await db.users.update_one({"_id": u["_id"]}, {"$set": {"banned": new}})
-        st = "BANNED 🚫" if new else "UNBANNED ✅"
-        await m.answer(f"User <code>{t}</code> is now {st}", reply_markup=panel())
 
-    elif kind == "bc":
-        ids = await db.all_ids()
-        note = await m.answer(f"📢 Sending to {len(ids)} users…")
-        ok = fail = 0
-        for uid in ids:
-            try:
-                await m.copy_to(uid)
-                ok += 1
-            except Exception:
-                fail += 1
-            await asyncio.sleep(0.05)
-        await note.edit_text(f"✅ Broadcast done\nSent: {ok}\nFailed: {fail}", reply_markup=panel())
+@admin_router.message(AdminForm.add, not_cmd)
+async def admin_add_got(m: Message, state: FSMContext, bot: Bot):
+    uid = None
+    o = m.forward_origin
+    if o is not None and getattr(o, "type", None) == "user":
+        uid = o.sender_user.id
+    elif m.text and m.text.strip().isdigit():
+        uid = int(m.text.strip())
+    if uid is None:
+        await m.answer("❌ Send the user's numeric ID (or forward a message from them).")
+        return
+    await state.clear()
+    if db.is_admin(uid):
+        text, kb = await admins_view()
+        await m.answer("⚠️ Already an owner/admin.\n\n" + text, reply_markup=kb)
+        return
+    await db.add_admin(uid, m.from_user.id)
+    await set_admin_commands(bot, uid)
+    note = ""
+    try:
+        await bot.send_message(uid, "🎉 You are now an <b>admin</b> of this bot.\nOpen /start and tap ⚙️ Settings.")
+    except Exception:
+        note = "\n(They need to start the bot first.)"
+    await send_log(bot, f"#admin_added 👥\n<code>{uid}</code> added by <code>{m.from_user.id}</code>")
+    text, kb = await admins_view()
+    await m.answer("✅ Admin added." + note + "\n\n" + text, reply_markup=kb)
+
+
+@admin_router.callback_query(F.data.startswith("ad:del:"))
+async def admin_remove(c: CallbackQuery, bot: Bot):
+    uid = int(c.data.split(":")[2])
+    if await db.remove_admin(uid):
+        await clear_admin_commands(bot, uid)
+        await send_log(bot, f"#admin_removed 👥\n<code>{uid}</code> removed by <code>{c.from_user.id}</code>")
+        await c.answer("Removed ✅")
+    else:
+        await c.answer("Owners can't be removed.", show_alert=True)
+    text, kb = await admins_view()
+    await show(c, text, kb)

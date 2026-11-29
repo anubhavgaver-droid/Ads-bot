@@ -1,12 +1,14 @@
 import os
 
 # Bump this on every update: 1.1 -> 1.2 -> 1.3 ...
-VERSION = "1.6"
+VERSION = "1.7"
 
 # ---------- REQUIRED (Render > Environment) ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-# Comma separated admin Telegram IDs, e.g. "12345,67890"
-ADMIN_IDS = [int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x]
+# Owner Telegram IDs (full control, comma separated). Env OWNER_IDS (or the older ADMIN_IDS).
+# More admins with the same permissions can be added from the bot: Settings -> Admins.
+OWNER_IDS = [int(x) for x in (os.getenv("OWNER_IDS") or os.getenv("ADMIN_IDS", "")).replace(" ", "").split(",") if x]
+ADMIN_IDS = OWNER_IDS  # backwards-compatible alias
 
 # MongoDB (Atlas free cluster). Example: mongodb+srv://user:pass@cluster0.xxxx.mongodb.net/
 MONGO_URI = os.getenv("MONGO_URI", "")

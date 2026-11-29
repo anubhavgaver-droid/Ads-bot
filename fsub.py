@@ -25,13 +25,14 @@ from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton,
 import config
 from db import db
 from links import not_cmd, proceed
+from ui import admin_filter
 
 log = logging.getLogger("fsub")
 
 fsub_router = Router()  # public: join-request tracking + "I have joined" button
 fsub_admin_router = Router()  # admin only: management UI
-fsub_admin_router.message.filter(F.from_user.id.in_(config.ADMIN_IDS))
-fsub_admin_router.callback_query.filter(F.from_user.id.in_(config.ADMIN_IDS))
+fsub_admin_router.message.filter(admin_filter)
+fsub_admin_router.callback_query.filter(admin_filter)
 
 
 def b(text, data):
@@ -152,7 +153,7 @@ async def menu_view():
         mode = "Request" if c["mode"] == "request" else "Normal"
         rows.append([b(f"🔁 {c['title'][:22]} · {mode}", f"fs:m:{c['_id']}"), b("🗑", f"fs:d:{c['_id']}")])
     rows.append([b("➕ Add Channel", "fs:add")])
-    rows.append([b("⬅️ Back", "a:home")])
+    rows.append([b("⬅️ Back", "sp:home")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 

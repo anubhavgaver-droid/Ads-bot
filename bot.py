@@ -18,9 +18,12 @@ from aiohttp import web
 
 import config
 from admin import admin_router, announce_start, log_new_user
+from ads_panel import ads_router
 from db import STATE, db, spawn
 from fsub import fsub_admin_router, fsub_router, missing_channels, send_prompt
 from links import autodelete_loop, exists, links_router, proceed
+from store_panel import store_router
+from ui import ADMIN_COMMANDS
 from web import keepalive, make_app
 
 logging.basicConfig(level=logging.INFO)
@@ -41,9 +44,11 @@ def welcome_text(first_name):
     return db.get("welcome").replace("{name}", html.escape(first_name or "User"))
 
 
-def home_kb():
+def home_kb(uid=0):
     rows = [[InlineKeyboardButton(text="ℹ️ About", callback_data="u:about"),
              InlineKeyboardButton(text="✨ Features", callback_data="u:features")]]
+    if db.is_admin(uid):  # only owners / admins see this
+        rows.append([InlineKeyboardButton(text="⚙️ Settings", callback_data="a:home")])
     if config.WEBAPP_URL and db.get("ads_enabled") == "1":
         rows.append([InlineKeyboardButton(text="🚀 Open App", web_app=WebAppInfo(url=config.WEBAPP_URL))])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -75,7 +80,7 @@ FEATURES_TEXT = (
 
 @user_router.callback_query(F.data == "u:home")
 async def cb_home(c: CallbackQuery):
-    await c.message.edit_text(welcome_text(c.from_user.first_name), reply_markup=home_kb())
+    await c.message.edit_text(welcome_text(c.from_user.first_name), reply_markup=home_kb(c.from_user.id))
     await c.answer()
 
 
@@ -112,7 +117,7 @@ async def start(m: Message, command: CommandObject, bot: Bot):
         await proceed(bot, m.from_user.id, arg)  # ad verification -> delivery
         return
 
-    await m.answer(welcome_text(m.from_user.first_name), reply_markup=home_kb())
+    await m.answer(welcome_text(m.from_user.first_name), reply_markup=home_kb(m.from_user.id))
 
 
 @user_router.message(Command("app"))
@@ -124,15 +129,9 @@ async def app_cmd(m: Message):
 async def setup_commands(bot: Bot):
     try:
         await bot.set_my_commands([BotCommand(command="start", description="Start the bot")])
-        admin_cmds = [
-            BotCommand(command="admin", description="Admin panel"),
-            BotCommand(command="genlink", description="Link for single file"),
-            BotCommand(command="batch", description="Link for a range of channel posts"),
-            BotCommand(command="custom_batch", description="Link for multiple files"),
-        ]
-        for aid in config.ADMIN_IDS:
+        for aid in list(db.admin_ids):
             try:
-                await bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(chat_id=aid))
+                await bot.set_my_commands(ADMIN_COMMANDS, scope=BotCommandScopeChat(chat_id=aid))
             except Exception:
                 pass  # admin hasn't started the bot yet
         if config.WEBAPP_URL and db.get("ads_enabled") == "1":
@@ -161,6 +160,8 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     # order matters: admin panel first, then link commands, then normal users
     dp.include_router(admin_router)
+    dp.include_router(store_router)
+    dp.include_router(ads_router)
     dp.include_router(fsub_admin_router)
     dp.include_router(links_router)
     dp.include_router(fsub_router)

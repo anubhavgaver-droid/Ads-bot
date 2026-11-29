@@ -1,10 +1,29 @@
-# Changelog
+# File Store Bot
 
-## v1.1
-- File gate: ad verification (Monetag) before sending files, access stays unlocked for N minutes (default 30)
-- Admin: send any file to the bot to get a gated share link
-- Admin panel: Unlock Time setting, version shown in panel
+Telegram file store bot: gated links (genlink / batch / custom batch), force subscribe,
+Monetag ad verification, auto delete, protect content, multi-admin panel. MongoDB + Render.
 
-## v1.0
-- Telegram bot + Mini App with Monetag SDK (rewarded + in-app ads)
-- Render web server, admin panel with buttons, coins, daily bonus
+## Files
+- bot.py          entry point (`python bot.py`), home page, About / Features
+- config.py       settings + version
+- db.py           MongoDB: users, links, settings, admins, fsub, deletes
+- ui.py           shared helpers + admin filter
+- admin.py        Settings hub, admins, stats, broadcast, ban, restart, log channel
+- store_panel.py  File Store panel (DB / log channel, force sub, links, protect, auto delete)
+- ads_panel.py    Ads panel (Monetag zone, verify, rewards, in-app)
+- links.py        /genlink /batch /custom_batch + delivery
+- fsub.py         Force subscribe (max 10 channels, normal / request)
+- web.py          web server for Render + mini app API
+- webapp/index.html  mini app (verify screen + rewards)
+
+## Render environment variables
+BOT_TOKEN=
+OWNER_IDS=          (comma separated, full control; the older ADMIN_IDS also works)
+MONGO_URI=
+DB_NAME=
+MONETAG_ZONE_ID=
+WEBAPP_URL=
+PYTHON_VERSION=
+
+Build: pip install -r requirements.txt     Start: python bot.py
+More admins (same permissions as owners): Settings -> Admins -> Add Admin.

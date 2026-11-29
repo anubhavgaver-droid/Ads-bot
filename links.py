@@ -24,11 +24,12 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 import config
 from db import STATE, db
+from ui import admin_filter
 
 log = logging.getLogger("links")
 
 links_router = Router()
-links_router.message.filter(F.from_user.id.in_(config.ADMIN_IDS))
+links_router.message.filter(admin_filter)
 
 MEDIA = {"document", "video", "photo", "audio", "voice", "animation", "video_note"}
 

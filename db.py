@@ -31,7 +31,8 @@ class DB:
     def __init__(self):
         self.client = None
         self.users = self.links = self.settings = self.deletes = None
-        self.fsub = self.fsub_req = None
+        self.fsub = self.fsub_req = self.admins = None
+        self.admin_ids = set(config.OWNER_IDS)  # owners + added admins (cache)
         self.cache = {}  # settings cache -> sync reads are instant
 
     async def init(self, uri, name):
@@ -39,6 +40,7 @@ class DB:
         d = self.client[name]
         self.users, self.links, self.settings, self.deletes = d.users, d.links, d.settings, d.deletes
         self.fsub, self.fsub_req = d.fsub, d.fsub_req  # force-sub channels / join requests
+        self.admins = d.admins  # extra admins added from the bot
         await self.client.admin.command("ping")
         await self.links.create_index("created")
         await self.deletes.create_index("at")
@@ -47,6 +49,8 @@ class DB:
             await self.settings.update_one({"_id": k}, {"$setOnInsert": {"v": str(v)}}, upsert=True)
         async for s in self.settings.find():
             self.cache[s["_id"]] = s["v"]
+        async for a in self.admins.find():
+            self.admin_ids.add(a["_id"])
         # upgrade old default welcome text (custom texts stay untouched)
         if self.cache.get("welcome") in config.OLD_WELCOMES:
             await self.set("welcome", config.DEFAULTS["welcome"])
@@ -68,6 +72,22 @@ class DB:
     async def set(self, k, v):
         await self.settings.update_one({"_id": k}, {"$set": {"v": str(v)}}, upsert=True)
         self.cache[k] = str(v)
+
+    # ---------- admins ----------
+    def is_admin(self, uid) -> bool:
+        return uid in self.admin_ids
+
+    async def add_admin(self, uid, by):
+        await self.admins.update_one({"_id": uid}, {"$set": {"by": by, "at": int(time.time())}}, upsert=True)
+        self.admin_ids.add(uid)
+
+    async def remove_admin(self, uid) -> bool:
+        """Owners (env) can never be removed."""
+        if uid in config.OWNER_IDS:
+            return False
+        await self.admins.delete_one({"_id": uid})
+        self.admin_ids.discard(uid)
+        return True
 
     # ---------- users ----------
     async def upsert(self, u):
